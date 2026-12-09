@@ -10,10 +10,13 @@ const addProperty = async (req, res, next) => {
     if (!name || !String(name).trim()) {
       return res.status(400).json({ error: "Property name is required" });
     }
+    if (!address || !String(address).trim()) {
+      return res.status(400).json({ error: "Property address is required" });
+    }
 
     const property = await createProperty(req.user.id, {
       name: String(name).trim(),
-      address: address ? String(address).trim() : null,
+      address: String(address).trim(),
       lease_agreement: lease_agreement ? String(lease_agreement) : null,
     });
 
@@ -38,10 +41,13 @@ const editProperty = async (req, res, next) => {
     if (!name || !String(name).trim()) {
       return res.status(400).json({ error: "Property name is required" });
     }
+    if (!address || !String(address).trim()) {
+      return res.status(400).json({ error: "Property address is required" });
+    }
 
     const updated = await updateOwnerProperty(req.user.id, propertyId, {
       name: String(name).trim(),
-      address: address ? String(address).trim() : null,
+      address: String(address).trim(),
     });
 
     if (!updated) {

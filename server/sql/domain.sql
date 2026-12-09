@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS properties (
     id SERIAL PRIMARY KEY,
     owner_id INT REFERENCES users(id) ON DELETE CASCADE,
     name VARCHAR(100),
-    address TEXT,
+    address TEXT NOT NULL,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 

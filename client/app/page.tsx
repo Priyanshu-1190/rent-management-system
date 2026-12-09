@@ -1098,6 +1098,11 @@ export default function Home() {
       }
     }
 
+    if (!propAddress.trim()) {
+      addToast("Property address is required", "error");
+      return;
+    }
+
     setLoading(true);
     try {
       const res = await fetch("/api/proxy/properties", {
@@ -1105,7 +1110,7 @@ export default function Home() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: propName,
-          address: propAddress || undefined,
+          address: propAddress.trim(),
           lease_agreement: propLeaseAgreement || undefined,
         }),
       });
@@ -1158,6 +1163,10 @@ export default function Home() {
   const handleEditProperty = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!editingProperty) return;
+    if (!editPropAddress.trim()) {
+      addToast("Property address is required", "error");
+      return;
+    }
     setLoading(true);
     setNotice("");
     try {
@@ -1166,7 +1175,7 @@ export default function Home() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: editPropName,
-          address: editPropAddress || undefined,
+          address: editPropAddress.trim(),
         }),
       });
       const body = await res.json();
@@ -2764,13 +2773,13 @@ export default function Home() {
                 </label>
                 <label className="grid gap-1 text-sm font-medium text-[#334155]">
                   Address{" "}
-                  <span className="font-normal text-[#64748b]">(optional)</span>
                   <input
                     className="rounded-md border border-[#cbd5e1] px-3 py-2 text-[#0f172a] outline-none focus:border-[#3b82f6]"
                     type="text"
                     value={propAddress}
                     onChange={(e) => setPropAddress(e.target.value)}
                     placeholder="e.g. 42 MG Road, Kolkata"
+                    required
                   />
                 </label>
                 <label className="grid gap-1 text-sm font-medium text-[#334155]">
@@ -3892,12 +3901,12 @@ export default function Home() {
                 </label>
                 <label className="grid gap-1 text-sm font-medium text-[#334155]">
                   Address{" "}
-                  <span className="font-normal text-[#64748b]">(optional)</span>
                   <input
                     className="rounded-md border border-[#cbd5e1] px-3 py-2 text-[#0f172a] outline-none focus:border-[#3b82f6]"
                     type="text"
                     value={editPropAddress}
                     onChange={(e) => setEditPropAddress(e.target.value)}
+                    required
                   />
                 </label>
                 <div className="mt-2 flex gap-3 justify-end">
