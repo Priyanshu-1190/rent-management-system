@@ -3141,32 +3141,6 @@ export default function Home() {
           </section>
         ) : null}
 
-        {user && showInvitesModal && (
-          <InvitesModal
-            user={user}
-            isOpen={showInvitesModal}
-            onClose={() => setShowInvitesModal(false)}
-            availableUnits={availableUnits}
-            inviteEmail={inviteEmail}
-            setInviteEmail={setInviteEmail}
-            inviteUnitId={inviteUnitId}
-            setInviteUnitId={setInviteUnitId}
-            inviteDeposit={inviteDeposit}
-            setInviteDeposit={setInviteDeposit}
-            inviteMoveIn={inviteMoveIn}
-            setInviteMoveIn={setInviteMoveIn}
-            inviteMessage={inviteMessage}
-            setInviteMessage={setInviteMessage}
-            sentInvites={sentInvites}
-            receivedInvites={receivedInvites}
-            loading={loading}
-            handleSendInvite={handleSendInvite}
-            handleCancelInvite={handleCancelInvite}
-            handleAcceptInvite={handleAcceptInvite}
-            handleDeclineInvite={handleDeclineInvite}
-          />
-        )}
-
         {ownerDashboard ? (
           <OwnerDashboardView
             dashboard={ownerDashboard}
@@ -3184,6 +3158,32 @@ export default function Home() {
         ) : null}
       </div>
       </main>
+
+      {user && showInvitesModal && (
+        <InvitesModal
+          user={user}
+          isOpen={showInvitesModal}
+          onClose={() => setShowInvitesModal(false)}
+          availableUnits={availableUnits}
+          inviteEmail={inviteEmail}
+          setInviteEmail={setInviteEmail}
+          inviteUnitId={inviteUnitId}
+          setInviteUnitId={setInviteUnitId}
+          inviteDeposit={inviteDeposit}
+          setInviteDeposit={setInviteDeposit}
+          inviteMoveIn={inviteMoveIn}
+          setInviteMoveIn={setInviteMoveIn}
+          inviteMessage={inviteMessage}
+          setInviteMessage={setInviteMessage}
+          sentInvites={sentInvites}
+          receivedInvites={receivedInvites}
+          loading={loading}
+          handleSendInvite={handleSendInvite}
+          handleCancelInvite={handleCancelInvite}
+          handleAcceptInvite={handleAcceptInvite}
+          handleDeclineInvite={handleDeclineInvite}
+        />
+      )}
 
       {viewingPropertyDetails && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 pointer-events-none">
