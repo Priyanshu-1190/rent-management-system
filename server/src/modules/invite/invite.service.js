@@ -1,123 +1,218 @@
-const pool = require("../../config/db");
+const { Invite, Unit, Property, User, Tenancy } = require("../../models");
+const { supportsTransactions, runWithOptionalTransaction } = require("../../config/db");
+const { isValidObjectId, serializeDoc } = require("../../utils/mongo");
 
 /**
  * Create a new invite from an owner to a tenant email for a specific unit.
  */
 const createInvite = async ({ owner_id, tenant_email, unit_id, deposit, move_in_date, message }) => {
-  const result = await pool.query(
-    `INSERT INTO invites (owner_id, tenant_email, unit_id, deposit, move_in_date, message)
-     VALUES ($1, $2, $3, $4, $5, $6)
-     RETURNING *`,
-    [owner_id, tenant_email, unit_id, deposit || 0, move_in_date || null, message || null]
-  );
-  return result.rows[0];
+  const invite = await Invite.create({
+    owner_id,
+    tenant_email: String(tenant_email).toLowerCase().trim(),
+    unit_id,
+    deposit: deposit || 0,
+    move_in_date: move_in_date || null,
+    message: message || null,
+  });
+  return serializeDoc(invite);
 };
 
 /**
  * List all invites sent by a specific owner.
  */
 const getInvitesByOwner = async (ownerId) => {
-  const result = await pool.query(
-    `SELECT i.*, u.name AS unit_name, p.name AS property_name
-     FROM invites i
-     INNER JOIN units u ON u.id = i.unit_id
-     INNER JOIN properties p ON p.id = u.property_id
-     WHERE i.owner_id = $1
-     ORDER BY i.created_at DESC`,
-    [ownerId]
-  );
-  return result.rows;
+  const invites = await Invite.find({ owner_id: ownerId })
+    .sort({ created_at: -1 })
+    .lean();
+
+  if (invites.length === 0) return [];
+
+  const unitIds = [...new Set(invites.map((i) => String(i.unit_id)))];
+  const units = await Unit.find({ _id: { $in: unitIds } }, { name: 1, property_id: 1 }).lean();
+  const unitById = new Map(units.map((u) => [String(u._id), u]));
+
+  const propertyIds = [...new Set(units.map((u) => String(u.property_id)))];
+  const properties = await Property.find({ _id: { $in: propertyIds } }, { name: 1 }).lean();
+  const propertyById = new Map(properties.map((p) => [String(p._id), p]));
+
+  return invites.map((inv) => {
+    const unit = unitById.get(String(inv.unit_id));
+    const property = unit ? propertyById.get(String(unit.property_id)) : null;
+
+    return {
+      ...serializeDoc(inv),
+      unit_name: unit ? unit.name : null,
+      property_name: property ? property.name : null,
+    };
+  });
 };
 
 /**
- * List all pending invites for a tenant (matched by email).
+ * List all invites for a tenant (matched by email).
  */
 const getInvitesForTenant = async (tenantEmail) => {
-  const result = await pool.query(
-    `SELECT i.id, i.unit_id, i.deposit, i.move_in_date, i.message, i.status, i.created_at,
-            u.name AS unit_name, u.rent_amount,
-            p.name AS property_name, p.address AS property_address,
-            owner.name AS owner_name, owner.email AS owner_email
-     FROM invites i
-     INNER JOIN units u ON u.id = i.unit_id
-     INNER JOIN properties p ON p.id = u.property_id
-     INNER JOIN users owner ON owner.id = i.owner_id
-     WHERE LOWER(i.tenant_email) = LOWER($1)
-     ORDER BY i.created_at DESC`,
-    [tenantEmail]
-  );
-  return result.rows;
+  const invites = await Invite.find({
+    tenant_email: String(tenantEmail).toLowerCase().trim(),
+  })
+    .sort({ created_at: -1 })
+    .lean();
+
+  if (invites.length === 0) return [];
+
+  const unitIds = [...new Set(invites.map((i) => String(i.unit_id)))];
+  const ownerIds = [...new Set(invites.map((i) => String(i.owner_id)))];
+
+  const [units, owners] = await Promise.all([
+    Unit.find({ _id: { $in: unitIds } }, { name: 1, rent_amount: 1, property_id: 1 }).lean(),
+    User.find({ _id: { $in: ownerIds } }, { name: 1, email: 1 }).lean(),
+  ]);
+
+  const unitById = new Map(units.map((u) => [String(u._id), u]));
+  const ownerById = new Map(owners.map((o) => [String(o._id), o]));
+
+  const propertyIds = [...new Set(units.map((u) => String(u.property_id)))];
+  const properties = await Property.find(
+    { _id: { $in: propertyIds } },
+    { name: 1, address: 1 }
+  ).lean();
+  const propertyById = new Map(properties.map((p) => [String(p._id), p]));
+
+  return invites.map((inv) => {
+    const unit = unitById.get(String(inv.unit_id));
+    const property = unit ? propertyById.get(String(unit.property_id)) : null;
+    const owner = ownerById.get(String(inv.owner_id));
+
+    return {
+      id: String(inv._id),
+      unit_id: String(inv.unit_id),
+      deposit: inv.deposit,
+      move_in_date: inv.move_in_date,
+      message: inv.message,
+      status: inv.status,
+      created_at: inv.created_at,
+      unit_name: unit ? unit.name : null,
+      rent_amount: unit ? unit.rent_amount : null,
+      property_name: property ? property.name : null,
+      property_address: property ? property.address : null,
+      owner_name: owner ? owner.name : null,
+      owner_email: owner ? owner.email : null,
+    };
+  });
 };
 
 /**
  * Get a single invite by ID.
  */
 const getInviteById = async (inviteId) => {
-  const result = await pool.query(
-    `SELECT i.*, u.name AS unit_name, p.name AS property_name, p.id AS property_id
-     FROM invites i
-     INNER JOIN units u ON u.id = i.unit_id
-     INNER JOIN properties p ON p.id = u.property_id
-     WHERE i.id = $1`,
-    [inviteId]
-  );
-  return result.rows[0];
+  if (!isValidObjectId(inviteId)) return null;
+
+  const invite = await Invite.findById(inviteId).lean();
+  if (!invite) return null;
+
+  const unit = await Unit.findById(invite.unit_id, { name: 1, property_id: 1 }).lean();
+  const property = unit
+    ? await Property.findById(unit.property_id, { name: 1 }).lean()
+    : null;
+
+  return {
+    ...serializeDoc(invite),
+    unit_name: unit ? unit.name : null,
+    property_name: property ? property.name : null,
+    property_id: property ? String(property._id) : null,
+  };
 };
 
 /**
  * Respond to an invite (accept or decline).
  */
 const respondToInvite = async (inviteId, status) => {
-  const result = await pool.query(
-    `UPDATE invites
-     SET status = $2, responded_at = NOW()
-     WHERE id = $1 AND status = 'pending'
-     RETURNING *`,
-    [inviteId, status]
-  );
-  return result.rows[0];
+  if (!isValidObjectId(inviteId)) return null;
+
+  const updated = await Invite.findOneAndUpdate(
+    { _id: inviteId, status: "pending" },
+    { $set: { status, responded_at: new Date() } },
+    { returnDocument: "after" }
+  ).lean();
+
+  return serializeDoc(updated);
 };
 
 /**
  * Check if a unit already has an active tenancy.
  */
 const unitHasActiveTenancy = async (unitId) => {
-  const result = await pool.query(
-    `SELECT id FROM tenancies WHERE unit_id = $1 AND is_active = TRUE LIMIT 1`,
-    [unitId]
-  );
-  return Boolean(result.rows[0]);
+  if (!isValidObjectId(unitId)) return false;
+  const existing = await Tenancy.findOne({ unit_id: unitId, is_active: true }, { _id: 1 }).lean();
+  return Boolean(existing);
 };
 
 /**
- * Create a tenancy from an accepted invite (transactional).
+ * Create a tenancy from an accepted invite (transactional when supported,
+ * with atomic status transition + compensating rollback on standalone MongoDB).
  */
 const acceptInviteAndCreateTenancy = async (invite, tenantId) => {
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
+  const canTransact = await supportsTransactions();
 
-    // Mark invite as accepted
-    await client.query(
-      `UPDATE invites SET status = 'accepted', responded_at = NOW() WHERE id = $1`,
-      [invite.id]
-    );
+  if (canTransact) {
+    return runWithOptionalTransaction(async (session) => {
+      const opts = session ? { session } : {};
+      const updatedInvite = await Invite.findOneAndUpdate(
+        { _id: invite.id, status: "pending" },
+        { $set: { status: "accepted", responded_at: new Date() } },
+        { ...opts, returnDocument: "after" }
+      ).lean();
 
-    // Create the tenancy
-    const tenancyResult = await client.query(
-      `INSERT INTO tenancies (tenant_id, unit_id, move_in_date, deposit)
-       VALUES ($1, $2, $3, $4)
-       RETURNING *`,
-      [tenantId, invite.unit_id, invite.move_in_date, invite.deposit]
-    );
+      if (!updatedInvite) {
+        const error = new Error("Invite is no longer pending");
+        error.status = 400;
+        throw error;
+      }
 
-    await client.query("COMMIT");
-    return tenancyResult.rows[0];
-  } catch (error) {
-    await client.query("ROLLBACK");
+      const [tenancy] = await Tenancy.create(
+        [
+          {
+            tenant_id: tenantId,
+            unit_id: invite.unit_id,
+            move_in_date: invite.move_in_date,
+            deposit: invite.deposit,
+            is_active: true,
+          },
+        ],
+        opts
+      );
+
+      return serializeDoc(tenancy);
+    });
+  }
+
+  const updatedInvite = await Invite.findOneAndUpdate(
+    { _id: invite.id, status: "pending" },
+    { $set: { status: "accepted", responded_at: new Date() } },
+    { returnDocument: "after" }
+  ).lean();
+
+  if (!updatedInvite) {
+    const error = new Error("Invite is no longer pending");
+    error.status = 400;
     throw error;
-  } finally {
-    client.release();
+  }
+
+  try {
+    const tenancy = await Tenancy.create({
+      tenant_id: tenantId,
+      unit_id: invite.unit_id,
+      move_in_date: invite.move_in_date,
+      deposit: invite.deposit,
+      is_active: true,
+    });
+
+    return serializeDoc(tenancy);
+  } catch (error) {
+    await Invite.updateOne(
+      { _id: invite.id },
+      { $set: { status: "pending", responded_at: null } }
+    ).catch(() => {});
+    throw error;
   }
 };
 
@@ -125,34 +220,63 @@ const acceptInviteAndCreateTenancy = async (invite, tenantId) => {
  * Cancel (delete) a pending invite — owner only.
  */
 const cancelInvite = async (inviteId, ownerId) => {
-  const result = await pool.query(
-    `DELETE FROM invites
-     WHERE id = $1 AND owner_id = $2 AND status = 'pending'
-     RETURNING id`,
-    [inviteId, ownerId]
-  );
-  return result.rows[0];
+  if (!isValidObjectId(inviteId)) return null;
+
+  const deleted = await Invite.findOneAndDelete({
+    _id: inviteId,
+    owner_id: ownerId,
+    status: "pending",
+  }).lean();
+
+  return deleted ? { id: String(deleted._id) } : null;
 };
 
 /**
  * Get available (unoccupied) units for an owner to invite tenants to.
  */
 const getAvailableUnitsForOwner = async (ownerId) => {
-  const result = await pool.query(
-    `SELECT u.id, u.name, u.rent_amount, p.name AS property_name, p.id AS property_id
-     FROM units u
-     INNER JOIN properties p ON p.id = u.property_id
-     WHERE p.owner_id = $1
-       AND NOT EXISTS (
-         SELECT 1 FROM tenancies t WHERE t.unit_id = u.id AND t.is_active = TRUE
-       )
-       AND NOT EXISTS (
-         SELECT 1 FROM invites i WHERE i.unit_id = u.id AND i.status = 'pending'
-       )
-     ORDER BY p.name, u.name`,
-    [ownerId]
-  );
-  return result.rows;
+  const properties = await Property.find({ owner_id: ownerId }, { name: 1 }).lean();
+  if (properties.length === 0) return [];
+
+  const propertyById = new Map(properties.map((p) => [String(p._id), p]));
+  const propertyIds = properties.map((p) => p._id);
+
+  const units = await Unit.find(
+    { property_id: { $in: propertyIds } },
+    { name: 1, rent_amount: 1, property_id: 1 }
+  ).lean();
+  if (units.length === 0) return [];
+
+  const unitIds = units.map((u) => u._id);
+
+  const [activeTenancies, pendingInvites] = await Promise.all([
+    Tenancy.find({ unit_id: { $in: unitIds }, is_active: true }, { unit_id: 1 }).lean(),
+    Invite.find({ unit_id: { $in: unitIds }, status: "pending" }, { unit_id: 1 }).lean(),
+  ]);
+
+  const occupiedUnitIds = new Set(activeTenancies.map((t) => String(t.unit_id)));
+  const invitedUnitIds = new Set(pendingInvites.map((i) => String(i.unit_id)));
+
+  const available = units
+    .filter((u) => !occupiedUnitIds.has(String(u._id)) && !invitedUnitIds.has(String(u._id)))
+    .map((u) => {
+      const property = propertyById.get(String(u.property_id));
+      return {
+        id: String(u._id),
+        name: u.name,
+        rent_amount: u.rent_amount,
+        property_name: property ? property.name : null,
+        property_id: String(u.property_id),
+      };
+    });
+
+  available.sort((a, b) => {
+    const propCmp = String(a.property_name || "").localeCompare(String(b.property_name || ""));
+    if (propCmp !== 0) return propCmp;
+    return String(a.name || "").localeCompare(String(b.name || ""));
+  });
+
+  return available;
 };
 
 module.exports = {

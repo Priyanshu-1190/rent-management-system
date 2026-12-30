@@ -1,28 +1,67 @@
-const { Pool, types } = require("pg");
+const mongoose = require("mongoose");
 require("dotenv").config();
 
-// Keep SQL DATE columns as YYYY-MM-DD strings so tenancy dates do not shift by timezone.
-types.setTypeParser(1082, (value) => value);
+let cachedSupportsTransactions = null;
 
-const pool = new Pool({
-  user: process.env.DB_USER,
-  host: process.env.DB_HOST,
-  database: process.env.DB_NAME,
-  password: process.env.DB_PASSWORD,
-  port: process.env.DB_PORT,
+mongoose.connection.on("disconnected", () => {
+  cachedSupportsTransactions = null;
 });
 
-// Auto-initialize property_images table if it does not exist
-pool.query(`
-  CREATE TABLE IF NOT EXISTS property_images (
-    id SERIAL PRIMARY KEY,
-    property_id INT REFERENCES properties(id) ON DELETE CASCADE,
-    image_path TEXT NOT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-  );
-`).catch((err) => {
-  console.error("[DB INIT ERROR] Failed to initialize property_images table:", err);
-});
+const connectDB = async () => {
+  const uri = process.env.MONGODB_URI;
+  if (!uri) {
+    throw new Error("Missing required environment variable: MONGODB_URI");
+  }
 
-module.exports = pool;
+  await mongoose.connect(uri, {
+    autoIndex: true,
+  });
 
+  console.log("[DB] Connected to MongoDB");
+  return mongoose.connection;
+};
+
+const supportsTransactions = async () => {
+  if (cachedSupportsTransactions !== null) {
+    return cachedSupportsTransactions;
+  }
+
+  try {
+    const hello = await mongoose.connection.db.admin().command({ hello: 1 });
+    cachedSupportsTransactions = Boolean(hello.setName || hello.msg === "isdbgrid");
+  } catch {
+    cachedSupportsTransactions = false;
+  }
+
+  return cachedSupportsTransactions;
+};
+
+/**
+ * Run work inside a MongoDB multi-document transaction when supported
+ * (replica sets, Atlas, mongos). On standalone MongoDB instances, runs
+ * without a session so callers can pair it with compensating rollback logic.
+ */
+const runWithOptionalTransaction = async (work) => {
+  const canTransact = await supportsTransactions();
+  if (!canTransact) {
+    return work(null);
+  }
+
+  const session = await mongoose.startSession();
+  try {
+    let result;
+    await session.withTransaction(async () => {
+      result = await work(session);
+    });
+    return result;
+  } finally {
+    await session.endSession();
+  }
+};
+
+module.exports = {
+  mongoose,
+  connectDB,
+  supportsTransactions,
+  runWithOptionalTransaction,
+};

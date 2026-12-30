@@ -1,4 +1,16 @@
-const { getOwnerPropertyById, getUnitByNameAndPropertyId, createUnit, deleteOwnerUnit, getUnitsByProperty, updateOwnerUnit, getUnitById, getUnitDetails: getUnitDetailsSvc, updateUnitLeaseAgreement } = require("./unit.service");
+const {
+  getOwnerPropertyById,
+  getUnitByNameAndPropertyId,
+  createUnit,
+  deleteOwnerUnit,
+  getUnitsByProperty,
+  updateOwnerUnit,
+  getUnitById,
+  getUnitDetails: getUnitDetailsSvc,
+  updateUnitLeaseAgreement,
+} = require("./unit.service");
+const { isValidObjectId } = require("../../utils/mongo");
+const cache = require("../../utils/cache.service");
 
 const addUnit = async (req, res, next) => {
   try {
@@ -6,12 +18,13 @@ const addUnit = async (req, res, next) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    const propertyId = Number(req.params.propertyId);
-    if (!Number.isInteger(propertyId) || propertyId <= 0) {
+    const propertyId = req.params.propertyId;
+    if (!isValidObjectId(propertyId)) {
       return res.status(400).json({ error: "Valid propertyId is required" });
     }
 
-    const { name, rent_amount, due_day, late_fee_percentage, grace_period_days, lease_agreement } = req.body;
+    const { name, rent_amount, due_day, late_fee_percentage, grace_period_days, lease_agreement } =
+      req.body;
     if (!name || !String(name).trim()) {
       return res.status(400).json({ error: "Unit name is required" });
     }
@@ -44,6 +57,8 @@ const addUnit = async (req, res, next) => {
       lease_agreement: lease_agreement ? String(lease_agreement) : null,
     });
 
+    cache.del(`available_units_owner_${req.user.id}`);
+
     return res.status(201).json(unit);
   } catch (error) {
     return next(error);
@@ -56,8 +71,8 @@ const editUnit = async (req, res, next) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    const unitId = Number(req.params.unitId);
-    if (!Number.isInteger(unitId) || unitId <= 0) {
+    const unitId = req.params.unitId;
+    if (!isValidObjectId(unitId)) {
       return res.status(400).json({ error: "Valid unit id is required" });
     }
 
@@ -100,6 +115,8 @@ const editUnit = async (req, res, next) => {
       return res.status(404).json({ error: "Unit not found or unauthorized" });
     }
 
+    cache.del(`available_units_owner_${req.user.id}`);
+
     return res.json(updatedUnit);
   } catch (error) {
     return next(error);
@@ -112,8 +129,8 @@ const removeUnit = async (req, res, next) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    const unitId = Number(req.params.unitId);
-    if (!Number.isInteger(unitId) || unitId <= 0) {
+    const unitId = req.params.unitId;
+    if (!isValidObjectId(unitId)) {
       return res.status(400).json({ error: "Valid unit id is required" });
     }
 
@@ -121,6 +138,8 @@ const removeUnit = async (req, res, next) => {
     if (!deleted) {
       return res.status(404).json({ error: "Unit not found" });
     }
+
+    cache.del(`available_units_owner_${req.user.id}`);
 
     return res.json({ message: "Unit deleted" });
   } catch (error) {
@@ -134,8 +153,8 @@ const listUnits = async (req, res, next) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    const propertyId = Number(req.params.propertyId);
-    if (!Number.isInteger(propertyId) || propertyId <= 0) {
+    const propertyId = req.params.propertyId;
+    if (!isValidObjectId(propertyId)) {
       return res.status(400).json({ error: "Valid propertyId is required" });
     }
 
@@ -152,8 +171,8 @@ const getUnitDetails = async (req, res, next) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    const unitId = Number(req.params.unitId);
-    if (!Number.isInteger(unitId) || unitId <= 0) {
+    const unitId = req.params.unitId;
+    if (!isValidObjectId(unitId)) {
       return res.status(400).json({ error: "Valid unitId is required" });
     }
 
@@ -174,13 +193,14 @@ const updateUnitLease = async (req, res, next) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    const unitId = Number(req.params.unitId);
-    if (!Number.isInteger(unitId) || unitId <= 0) {
+    const unitId = req.params.unitId;
+    if (!isValidObjectId(unitId)) {
       return res.status(400).json({ error: "Valid unit id is required" });
     }
 
     const { lease_agreement } = req.body;
-    const leaseText = lease_agreement !== undefined && lease_agreement !== null ? String(lease_agreement) : null;
+    const leaseText =
+      lease_agreement !== undefined && lease_agreement !== null ? String(lease_agreement) : null;
 
     const updated = await updateUnitLeaseAgreement(req.user.id, unitId, leaseText);
 

@@ -1,0 +1,40 @@
+services:
+  - type: web
+    name: rent-management-api
+    runtime: node
+    rootDir: server
+    plan: starter
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /
+    disk:
+      name: property-uploads
+      mountPath: /opt/render/project/src/server/uploads
+      sizeGB: 1
+    envVars:
+      - key: MONGODB_URI
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: CLIENT_URL
+        fromService:
+          type: web
+          name: rent-management-client
+          property: host
+      - key: SCHEDULER_TIMEZONE
+        value: Asia/Kolkata
+
+  - type: web
+    name: rent-management-client
+    runtime: node
+    rootDir: client
+    plan: starter
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start
+    healthCheckPath: /
+    envVars:
+      - key: BACKEND_URL
+        fromService:
+          type: web
+          name: rent-management-api
+          property: host

@@ -8,9 +8,9 @@ export function TenantDashboardView({
   downloadReceipt,
 }: {
   dashboard: TenantDashboard;
-  downloadReceipt: (id: number) => void;
+  downloadReceipt: (id: string) => void;
 }) {
-  const [expandedReceipts, setExpandedReceipts] = useState<Record<number, boolean>>({});
+  const [expandedReceipts, setExpandedReceipts] = useState<Record<string, boolean>>({});
 
   const activeTenancies =
     dashboard.active_tenancies ||
@@ -33,7 +33,7 @@ export function TenantDashboardView({
       return acc;
     },
     [] as Array<{
-      property_id: number;
+      property_id: string;
       property_name: string;
       property_address: string | null;
       property_lease_agreement?: string | null;

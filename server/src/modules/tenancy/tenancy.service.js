@@ -1,124 +1,165 @@
-const pool = require("../../config/db");
+const { Property, Unit, Tenancy, User, Invite } = require("../../models");
+const { isValidObjectId, serializeDoc } = require("../../utils/mongo");
+const { todayDateString } = require("../../utils/date");
 
 const getOwnerUnitDetails = async (ownerId, unitId) => {
-  const result = await pool.query(
-    `SELECT
-        units.id AS unit_id,
-        properties.id AS property_id,
-        properties.owner_id
-     FROM units
-     INNER JOIN properties ON properties.id = units.property_id
-     WHERE units.id = $1 AND properties.owner_id = $2`,
-    [unitId, ownerId]
-  );
+  if (!isValidObjectId(unitId)) return null;
 
-  return result.rows[0];
+  const unit = await Unit.findById(unitId, { _id: 1, property_id: 1 }).lean();
+  if (!unit) return null;
+
+  const property = await Property.findOne(
+    { _id: unit.property_id, owner_id: ownerId },
+    { _id: 1, owner_id: 1 }
+  ).lean();
+  if (!property) return null;
+
+  return {
+    unit_id: String(unit._id),
+    property_id: String(property._id),
+    owner_id: String(property.owner_id),
+  };
 };
 
 const findTenantById = async (tenantId) => {
-  const result = await pool.query(
-    `SELECT id, role
-     FROM users
-     WHERE id = $1`,
-    [tenantId]
-  );
-
-  return result.rows[0];
+  if (!isValidObjectId(tenantId)) return null;
+  const user = await User.findById(tenantId, { role: 1 }).lean();
+  return user ? { id: String(user._id), role: user.role } : null;
 };
 
 const hasActiveTenancy = async (unitId) => {
-  const result = await pool.query(
-    `SELECT id
-     FROM tenancies
-     WHERE unit_id = $1 AND is_active = TRUE
-     LIMIT 1`,
-    [unitId]
-  );
-
-  return Boolean(result.rows[0]);
+  if (!isValidObjectId(unitId)) return false;
+  const existing = await Tenancy.findOne({ unit_id: unitId, is_active: true }, { _id: 1 }).lean();
+  return Boolean(existing);
 };
 
 const assignTenant = async (data) => {
-  const result = await pool.query(
-    `INSERT INTO tenancies (tenant_id, unit_id, move_in_date, deposit)
-     VALUES ($1, $2, $3, $4)
-     RETURNING *`,
-    [data.tenant_id, data.unit_id, data.move_in_date, data.deposit]
-  );
+  const tenancy = await Tenancy.create({
+    tenant_id: data.tenant_id,
+    unit_id: data.unit_id,
+    move_in_date: data.move_in_date,
+    deposit: data.deposit,
+    is_active: true,
+  });
 
-  return result.rows[0];
+  return serializeDoc(tenancy);
 };
 
 /**
  * Get all tenants for an owner with their status (active, past, invited)
  */
 const getTenantsByOwner = async (ownerId) => {
-  const result = await pool.query(
-    `
-    SELECT * FROM (
-      SELECT
-        'tenant' AS type,
-        users.id AS tenant_id,
-        users.name,
-        users.email,
-        properties.name AS property_name,
-        units.name AS unit_name,
-        tenancies.move_in_date,
-        tenancies.move_out_date,
-        CASE WHEN tenancies.is_active = TRUE THEN 'active' ELSE 'past' END AS status,
-        tenancies.deposit,
-        tenancies.id AS tenancy_id
-      FROM tenancies
-      INNER JOIN users ON users.id = tenancies.tenant_id
-      INNER JOIN units ON units.id = tenancies.unit_id
-      INNER JOIN properties ON properties.id = units.property_id
-      WHERE properties.owner_id = $1
-      
-      UNION ALL
-      
-      SELECT
-        'invited' AS type,
-        NULL::integer AS tenant_id,
-        NULL::character varying AS name,
-        invites.tenant_email AS email,
-        properties.name AS property_name,
-        units.name AS unit_name,
-        invites.move_in_date,
-        NULL::date AS move_out_date,
-        'invited' AS status,
-        invites.deposit,
-        invites.id AS tenancy_id
-      FROM invites
-      INNER JOIN units ON units.id = invites.unit_id
-      INNER JOIN properties ON properties.id = units.property_id
-      WHERE properties.owner_id = $1 AND invites.status = 'pending'
-    ) AS combined_tenants
-    ORDER BY 
-      CASE status 
-        WHEN 'active' THEN 1
-        WHEN 'past' THEN 2
-        WHEN 'invited' THEN 3
-        ELSE 4
-      END,
-      COALESCE(move_in_date, CURRENT_DATE) DESC
-    `,
-    [ownerId]
-  );
-  
-  return result.rows;
+  const properties = await Property.find({ owner_id: ownerId }, { name: 1 }).lean();
+  if (properties.length === 0) return [];
+
+  const propertyById = new Map(properties.map((p) => [String(p._id), p]));
+  const propertyIds = properties.map((p) => p._id);
+
+  const units = await Unit.find({ property_id: { $in: propertyIds } }, { property_id: 1, name: 1 }).lean();
+  if (units.length === 0) return [];
+
+  const unitById = new Map(units.map((u) => [String(u._id), u]));
+  const unitIds = units.map((u) => u._id);
+
+  const [tenancies, pendingInvites] = await Promise.all([
+    Tenancy.find({ unit_id: { $in: unitIds } }).lean(),
+    Invite.find({ unit_id: { $in: unitIds }, status: "pending" }).lean(),
+  ]);
+
+  const tenantIds = [...new Set(tenancies.map((t) => String(t.tenant_id)))];
+  const users = tenantIds.length
+    ? await User.find({ _id: { $in: tenantIds } }, { name: 1, email: 1 }).lean()
+    : [];
+  const userById = new Map(users.map((u) => [String(u._id), u]));
+
+  const records = [];
+
+  for (const t of tenancies) {
+    const unit = unitById.get(String(t.unit_id));
+    if (!unit) continue;
+    const property = propertyById.get(String(unit.property_id));
+    const user = userById.get(String(t.tenant_id));
+    if (!property || !user) continue;
+
+    records.push({
+      type: "tenant",
+      tenant_id: String(user._id),
+      name: user.name,
+      email: user.email,
+      property_name: property.name,
+      unit_name: unit.name,
+      move_in_date: t.move_in_date || null,
+      move_out_date: t.move_out_date || null,
+      status: t.is_active ? "active" : "past",
+      deposit: t.deposit ?? 0,
+      tenancy_id: String(t._id),
+    });
+  }
+
+  for (const inv of pendingInvites) {
+    const unit = unitById.get(String(inv.unit_id));
+    if (!unit) continue;
+    const property = propertyById.get(String(unit.property_id));
+    if (!property) continue;
+
+    records.push({
+      type: "invited",
+      tenant_id: null,
+      name: null,
+      email: inv.tenant_email,
+      property_name: property.name,
+      unit_name: unit.name,
+      move_in_date: inv.move_in_date || null,
+      move_out_date: null,
+      status: "invited",
+      deposit: inv.deposit ?? 0,
+      tenancy_id: String(inv._id),
+    });
+  }
+
+  const statusOrder = { active: 1, past: 2, invited: 3 };
+  const today = todayDateString();
+
+  records.sort((a, b) => {
+    const orderDiff = (statusOrder[a.status] || 4) - (statusOrder[b.status] || 4);
+    if (orderDiff !== 0) return orderDiff;
+    const dateA = a.move_in_date || today;
+    const dateB = b.move_in_date || today;
+    return dateB.localeCompare(dateA);
+  });
+
+  return records;
 };
 
 const terminateTenancy = async (ownerId, tenancyId) => {
-  const result = await pool.query(
-    `UPDATE tenancies
-     SET is_active = FALSE, move_out_date = CURRENT_DATE
-     FROM units u
-     INNER JOIN properties p ON p.id = u.property_id
-     WHERE tenancies.id = $1 AND tenancies.unit_id = u.id AND p.owner_id = $2
-     RETURNING tenancies.*`,
-    [tenancyId, ownerId]
-  );
-  return result.rows[0];
+  if (!isValidObjectId(tenancyId)) return null;
+
+  const tenancy = await Tenancy.findById(tenancyId, { _id: 1, unit_id: 1 }).lean();
+  if (!tenancy) return null;
+
+  const unit = await Unit.findById(tenancy.unit_id, { _id: 1, property_id: 1 }).lean();
+  if (!unit) return null;
+
+  const property = await Property.findOne(
+    { _id: unit.property_id, owner_id: ownerId },
+    { _id: 1 }
+  ).lean();
+  if (!property) return null;
+
+  const updated = await Tenancy.findByIdAndUpdate(
+    tenancy._id,
+    { $set: { is_active: false, move_out_date: todayDateString() } },
+    { returnDocument: "after" }
+  ).lean();
+
+  return serializeDoc(updated);
 };
 
-module.exports = { getOwnerUnitDetails, findTenantById, hasActiveTenancy, assignTenant, getTenantsByOwner, terminateTenancy };
+module.exports = {
+  getOwnerUnitDetails,
+  findTenantById,
+  hasActiveTenancy,
+  assignTenant,
+  getTenantsByOwner,
+  terminateTenancy,
+};

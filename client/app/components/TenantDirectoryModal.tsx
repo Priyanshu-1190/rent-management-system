@@ -47,11 +47,10 @@ export default function TenantDirectoryModal({
     "all" | "active" | "past" | "invited"
   >("all");
 
-  const {
-    data,
-    error,
-    isLoading,
-  } = useSWR(isOpen ? "/api/proxy/tenancies" : null, fetcher);
+  const { data, error, isLoading } = useSWR(
+    isOpen ? "/api/proxy/tenancies" : null,
+    fetcher,
+  );
 
   const tenants: Tenant[] = Array.isArray(data) ? data : [];
 

@@ -22,17 +22,29 @@ const errorHandler = (err, req, res, next) => {
     });
   }
 
-  // PostgreSQL unique violation
-  if (err.code === "23505") {
+  // MongoDB duplicate key violation
+  if (err.code === 11000) {
     return res.status(409).json({
       error: "Duplicate entry. This record already exists.",
     });
   }
 
-  // PostgreSQL foreign key violation
-  if (err.code === "23503") {
+  // Mongoose invalid ObjectId cast error
+  if (err.name === "CastError") {
     return res.status(400).json({
-      error: "Referenced record does not exist.",
+      error: "Invalid identifier format.",
+    });
+  }
+
+  // Mongoose schema validation error
+  if (err.name === "ValidationError") {
+    const errors = Object.values(err.errors || {}).map((e) => ({
+      field: e.path,
+      message: e.message,
+    }));
+    return res.status(400).json({
+      error: "Validation failed",
+      details: errors,
     });
   }
 

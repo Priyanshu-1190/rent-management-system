@@ -3,7 +3,7 @@
 [![Next.js](https://img.shields.io/badge/Next.js-16-black?style=for-the-badge&logo=next.js)](https://nextjs.org/)
 [![React](https://img.shields.io/badge/React-19-blue?style=for-the-badge&logo=react)](https://reactjs.org/)
 [![Express](https://img.shields.io/badge/Express-5-lightgrey?style=for-the-badge&logo=express)](https://expressjs.com/)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-blue?style=for-the-badge&logo=postgresql)](https://www.postgresql.org/)
+[![MongoDB](https://img.shields.io/badge/MongoDB-7-47A248?style=for-the-badge&logo=mongodb&logoColor=white)](https://www.mongodb.com/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-4-38B2AC?style=for-the-badge&logo=tailwind-css)](https://tailwindcss.com/)
 
 A premium, full-stack rent management solution designed for property owners to effortlessly manage properties, units, tenants, and automated rent collection. 
@@ -44,7 +44,7 @@ A premium, full-stack rent management solution designed for property owners to e
 | :--- | :--- | :--- |
 | **Frontend** | **Next.js 16** (App Router) | React 19, Axios, Tailwind CSS 4 |
 | **Backend** | **Express 5** | Node.js, JWT, bcrypt, node-cron, PDFKit |
-| **Database** | **PostgreSQL** | `pg` (Pool), Zod (Validation) |
+| **Database** | **MongoDB** | `mongoose` (ODM), Zod (Validation) |
 | **Email** | **SendGrid** | `@sendgrid/mail` |
 
 ---
@@ -62,7 +62,7 @@ rent-management-system/
 │   │   ├── modules/        # Domain modules (auth, rent, property, etc.)
 │   │   ├── middleware/     # Auth and error handling
 │   │   └── config/         # DB and environment setup
-│   └── sql/                # Database schema (domain.sql)
+│   └── src/models/         # Mongoose schemas & indexes
 ├── assets/                 # README documentation assets
 └── package.json            # Root workspace scripts
 ```
@@ -73,7 +73,7 @@ rent-management-system/
 
 ### 1. Prerequisites
 - **Node.js** (v18 or higher)
-- **PostgreSQL** (v14 or higher)
+- **MongoDB** (v6+ local instance or MongoDB Atlas cluster)
 - **SendGrid API Key** (for email notifications)
 
 ### 2. Installation
@@ -90,20 +90,18 @@ cd server && npm install && cd ..
 ```
 
 ### 3. Database Setup
-Create a PostgreSQL database and run the initialization script:
+Start a local MongoDB instance or create a cluster in MongoDB Atlas. Collections and indexes are initialized automatically by Mongoose when the server connects.
+
+To optionally populate sample data:
 ```bash
-psql -U your_user -d your_db -f server/sql/domain.sql
+node server/src/seed.js
 ```
 
 ### 4. Environment Configuration
 Create a `.env` file in the `server/` directory:
 ```env
 # Database
-DB_USER=your_user
-DB_HOST=localhost
-DB_NAME=rent_management
-DB_PASSWORD=your_password
-DB_PORT=5432
+MONGODB_URI=mongodb://localhost:27017/rent_management
 
 # Server
 PORT=5000
@@ -125,6 +123,14 @@ npm run dev
 ```
 The client will be available at `http://localhost:3000` and the server at `http://localhost:5000`.
 
+### 6. Deploying to Render
+
+The root `render.yaml` Blueprint provisions the Next.js client, Express API, and a persistent disk for uploaded property images. Connect this repository in the Render Dashboard and create a Blueprint from `render.yaml`. The services use paid plans; review the current prices in Render before confirming.
+
+When prompted, provide your `MONGODB_URI` connection string (for example, from MongoDB Atlas). Render generates `JWT_SECRET`, and Mongoose automatically ensures collections and indexes exist on startup. Add `SENDGRID_API_KEY` and `SENDGRID_FROM_EMAIL` to the API service if email delivery is needed.
+
+The workspace `.mcp.json` configures the Render MCP server for Copilot. Set `RENDER_API_KEY` in the environment used to launch VS Code, then reload the workspace. Never put the key in this repository or commit it.
+
 ---
 
 ## 📄 API Overview
@@ -142,4 +148,3 @@ The client will be available at `http://localhost:3000` and the server at `http:
 ## 🛡️ License
 
 This project is licensed under the Commons Clause + GNU Affero General Public License v3.0. See the [LICENSE](LICENSE) file for the full terms. Note: the Commons Clause places a restriction on commercial use — contact the repository owner for a commercial license request.
-

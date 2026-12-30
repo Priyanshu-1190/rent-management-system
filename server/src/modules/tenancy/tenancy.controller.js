@@ -6,6 +6,8 @@ const {
   getTenantsByOwner,
   terminateTenancy,
 } = require("./tenancy.service");
+const { isValidObjectId } = require("../../utils/mongo");
+const cache = require("../../utils/cache.service");
 
 const createTenancy = async (req, res, next) => {
   try {
@@ -13,16 +15,16 @@ const createTenancy = async (req, res, next) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    const tenantId = Number(req.body.tenant_id);
-    const unitId = Number(req.body.unit_id);
+    const tenantId = req.body.tenant_id;
+    const unitId = req.body.unit_id;
     const deposit = req.body.deposit === undefined ? null : Number(req.body.deposit);
     const moveInDate = req.body.move_in_date;
 
-    if (!Number.isInteger(tenantId) || tenantId <= 0) {
+    if (!isValidObjectId(tenantId)) {
       return res.status(400).json({ error: "Valid tenant_id is required" });
     }
 
-    if (!Number.isInteger(unitId) || unitId <= 0) {
+    if (!isValidObjectId(unitId)) {
       return res.status(400).json({ error: "Valid unit_id is required" });
     }
 
@@ -55,9 +57,11 @@ const createTenancy = async (req, res, next) => {
       deposit,
     });
 
+    cache.del(`available_units_owner_${req.user.id}`);
+
     return res.status(201).json(tenancy);
   } catch (error) {
-    if (error.code === "23505") {
+    if (error.code === 11000) {
       return res.status(409).json({ error: "Unit already has an active tenant" });
     }
 
@@ -87,8 +91,8 @@ const deleteTenancy = async (req, res, next) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    const tenancyId = Number(req.params.id);
-    if (!Number.isInteger(tenancyId) || tenancyId <= 0) {
+    const tenancyId = req.params.id;
+    if (!isValidObjectId(tenancyId)) {
       return res.status(400).json({ error: "Valid tenancy ID is required" });
     }
 
@@ -96,6 +100,8 @@ const deleteTenancy = async (req, res, next) => {
     if (!tenancy) {
       return res.status(404).json({ error: "Tenancy not found or access denied" });
     }
+
+    cache.del(`available_units_owner_${req.user.id}`);
 
     return res.json({ message: "Tenant removed successfully", tenancy });
   } catch (error) {

@@ -1,5 +1,8 @@
-const pool = require("../../config/db");
+const { Tenancy, Unit, RentSchedule, Payment, User } = require("../../models");
+const { supportsTransactions, runWithOptionalTransaction } = require("../../config/db");
 const { sendLateFeeNotice } = require("../../utils/email.service");
+const { isValidObjectId, serializeDoc } = require("../../utils/mongo");
+const { todayDateString, addDays } = require("../../utils/date");
 
 const createHttpError = (status, message) => {
   const error = new Error(message);
@@ -8,6 +11,7 @@ const createHttpError = (status, message) => {
 };
 
 const toNumber = (value) => Number(value || 0);
+const roundMoney = (value) => Math.round(toNumber(value) * 100) / 100;
 
 const addMonths = (dateStr, months) => {
   const [year, month, day] = dateStr.split("-").map(Number);
@@ -26,9 +30,10 @@ const getDueDate = (year, month, moveInDateStr) => {
   const parsedMonth = Number(moveInParts[1]);
   const fallbackDay = new Date(moveInDateStr).getDate();
   const joinDay = Number.isInteger(parsedDay) && parsedDay > 0 ? parsedDay : fallbackDay;
-  const moveInDate = Number.isInteger(parsedYear) && Number.isInteger(parsedMonth) && Number.isInteger(parsedDay)
-    ? new Date(parsedYear, parsedMonth - 1, parsedDay)
-    : new Date(moveInDateStr);
+  const moveInDate =
+    Number.isInteger(parsedYear) && Number.isInteger(parsedMonth) && Number.isInteger(parsedDay)
+      ? new Date(parsedYear, parsedMonth - 1, parsedDay)
+      : new Date(moveInDateStr);
 
   const getAnniversary = (targetYear, targetMonth, day) => {
     const maxAnniversaryDay = new Date(targetYear, targetMonth, 0).getDate();
@@ -66,221 +71,295 @@ const getPaymentStatus = (totalPaid, totalDue) => {
 };
 
 const generateMonthlyRent = async (tenancyId, month, year) => {
-  const unitRes = await pool.query(
-    `SELECT u.rent_amount, t.move_in_date
-     FROM units u
-     JOIN tenancies t ON t.unit_id = u.id
-     WHERE t.id = $1 AND t.is_active = TRUE`,
-    [tenancyId]
-  );
+  if (!isValidObjectId(tenancyId)) {
+    throw createHttpError(400, "Valid tenancy_id is required");
+  }
 
-  const unit = unitRes.rows[0];
+  const tenancy = await Tenancy.findOne({ _id: tenancyId, is_active: true }).lean();
+  if (!tenancy) {
+    throw createHttpError(404, "Active tenancy not found");
+  }
+
+  const unit = await Unit.findById(tenancy.unit_id, { rent_amount: 1 }).lean();
   if (!unit) {
     throw createHttpError(404, "Active tenancy not found");
   }
 
   // Get existing rent schedules for this tenancy
-  const existingSchedulesRes = await pool.query(
-    `SELECT month, year, due_date
-     FROM rent_schedules
-     WHERE tenancy_id = $1
-     ORDER BY year DESC, month DESC`,
-    [tenancyId]
-  );
+  const existingSchedules = await RentSchedule.find(
+    { tenancy_id: tenancy._id },
+    { month: 1, year: 1, due_date: 1 }
+  )
+    .sort({ year: -1, month: -1 })
+    .lean();
 
   let dueDate;
-  if (existingSchedulesRes.rows.length > 0) {
-    const latest = existingSchedulesRes.rows[0];
+  if (existingSchedules.length > 0) {
+    const latest = existingSchedules[0];
     const latestVal = latest.year * 12 + latest.month;
     const targetVal = year * 12 + month;
     if (targetVal > latestVal) {
       const diff = targetVal - latestVal;
       dueDate = addMonths(latest.due_date, diff);
     } else {
-      dueDate = getDueDate(year, month, unit.move_in_date);
+      dueDate = getDueDate(year, month, tenancy.move_in_date);
     }
   } else {
     // No existing schedules. Find first due date strictly after move-in.
-    const moveInParts = String(unit.move_in_date || "").split("-");
+    const moveInParts = String(tenancy.move_in_date || "").split("-");
     const moveInYear = Number(moveInParts[0]);
     const moveInMonth = Number(moveInParts[1]);
-    const d0 = getDueDate(moveInYear, moveInMonth, unit.move_in_date);
-    dueDate = d0;
+    dueDate = getDueDate(moveInYear, moveInMonth, tenancy.move_in_date);
   }
 
-  const result = await pool.query(
-    `INSERT INTO rent_schedules (tenancy_id, month, year, amount, due_date)
-     VALUES ($1, $2, $3, $4, $5)
-     ON CONFLICT (tenancy_id, month, year) DO NOTHING
-     RETURNING *`,
-    [tenancyId, month, year, unit.rent_amount, dueDate]
-  );
+  try {
+    const created = await RentSchedule.create({
+      tenancy_id: tenancy._id,
+      month,
+      year,
+      amount: unit.rent_amount,
+      due_date: dueDate,
+    });
 
-  if (!result.rows[0]) {
-    throw createHttpError(409, "Rent already generated for this tenancy and month");
+    return serializeDoc(created);
+  } catch (error) {
+    if (error.code === 11000) {
+      throw createHttpError(409, "Rent already generated for this tenancy and month");
+    }
+    throw error;
   }
-
-  return result.rows[0];
 };
 
 const addPayment = async (rentScheduleId, data) => {
-  const scheduleId = Number(rentScheduleId);
-  if (!Number.isInteger(scheduleId) || scheduleId <= 0) {
+  if (!isValidObjectId(rentScheduleId)) {
     throw createHttpError(400, "Valid rent schedule id is required");
   }
 
-  const paymentAmount = toNumber(data.amount);
-  const client = await pool.connect();
+  const paymentAmount = roundMoney(data.amount);
+  const canTransact = await supportsTransactions();
+
+  if (canTransact) {
+    return runWithOptionalTransaction(async (session) => {
+      const opts = session ? { session } : {};
+      const schedule = await RentSchedule.findById(rentScheduleId, null, opts).lean();
+      if (!schedule) {
+        throw createHttpError(404, "Rent schedule not found");
+      }
+
+      const payments = await Payment.find(
+        { rent_schedule_id: schedule._id, status: "success" },
+        { amount: 1 },
+        opts
+      ).lean();
+
+      const paidBeforeThisPayment = roundMoney(
+        payments.reduce((sum, p) => sum + toNumber(p.amount), 0)
+      );
+      const totalDue = roundMoney(toNumber(schedule.amount) + toNumber(schedule.late_fee));
+      const statusBeforePayment = getPaymentStatus(paidBeforeThisPayment, totalDue);
+      const outstandingBeforePayment = roundMoney(Math.max(totalDue - paidBeforeThisPayment, 0));
+
+      if (statusBeforePayment === "paid") {
+        throw createHttpError(400, "Rent schedule is already paid");
+      }
+
+      if (paymentAmount > outstandingBeforePayment) {
+        throw createHttpError(
+          400,
+          `Payment exceeds outstanding balance of ${outstandingBeforePayment.toFixed(2)}`
+        );
+      }
+
+      await Payment.create(
+        [
+          {
+            rent_schedule_id: schedule._id,
+            amount: paymentAmount,
+            payment_method: data.method,
+            transaction_id: data.txn_id || null,
+          },
+        ],
+        opts
+      );
+
+      const totalPaid = roundMoney(paidBeforeThisPayment + paymentAmount);
+      const status = getPaymentStatus(totalPaid, totalDue);
+
+      await RentSchedule.updateOne({ _id: schedule._id }, { $set: { status } }, opts);
+
+      return {
+        totalPaid,
+        totalDue,
+        outstanding: roundMoney(Math.max(totalDue - totalPaid, 0)),
+        status,
+      };
+    });
+  }
+
+  // Standalone fallback with post-insert verification and compensating rollback.
+  const schedule = await RentSchedule.findById(rentScheduleId).lean();
+  if (!schedule) {
+    throw createHttpError(404, "Rent schedule not found");
+  }
+
+  const existingPayments = await Payment.find(
+    { rent_schedule_id: schedule._id, status: "success" },
+    { amount: 1 }
+  ).lean();
+
+  const paidBefore = roundMoney(existingPayments.reduce((sum, p) => sum + toNumber(p.amount), 0));
+  const totalDue = roundMoney(toNumber(schedule.amount) + toNumber(schedule.late_fee));
+  const outstandingBefore = roundMoney(Math.max(totalDue - paidBefore, 0));
+
+  if (getPaymentStatus(paidBefore, totalDue) === "paid") {
+    throw createHttpError(400, "Rent schedule is already paid");
+  }
+
+  if (paymentAmount > outstandingBefore) {
+    throw createHttpError(
+      400,
+      `Payment exceeds outstanding balance of ${outstandingBefore.toFixed(2)}`
+    );
+  }
+
+  const created = await Payment.create({
+    rent_schedule_id: schedule._id,
+    amount: paymentAmount,
+    payment_method: data.method,
+    transaction_id: data.txn_id || null,
+  });
 
   try {
-    await client.query("BEGIN");
+    const allPayments = await Payment.find(
+      { rent_schedule_id: schedule._id, status: "success" },
+      { amount: 1 }
+    ).lean();
+    const totalPaid = roundMoney(allPayments.reduce((sum, p) => sum + toNumber(p.amount), 0));
 
-    const rentRes = await client.query(
-      `SELECT id, amount, late_fee, status
-       FROM rent_schedules
-       WHERE id = $1
-       FOR UPDATE`,
-      [scheduleId]
-    );
-
-    const schedule = rentRes.rows[0];
-    if (!schedule) {
-      throw createHttpError(404, "Rent schedule not found");
-    }
-
-    const sumRes = await client.query(
-      `SELECT COALESCE(SUM(amount), 0) AS total_paid
-       FROM payments
-       WHERE rent_schedule_id = $1
-         AND status = 'success'`,
-      [scheduleId]
-    );
-
-    const paidBeforeThisPayment = toNumber(sumRes.rows[0].total_paid);
-    const totalDue = toNumber(schedule.amount) + toNumber(schedule.late_fee);
-    const statusBeforePayment = getPaymentStatus(paidBeforeThisPayment, totalDue);
-    const outstandingBeforePayment = Math.max(totalDue - paidBeforeThisPayment, 0);
-
-    if (statusBeforePayment === "paid") {
-      throw createHttpError(400, "Rent schedule is already paid");
-    }
-
-    if (paymentAmount > outstandingBeforePayment) {
+    if (totalPaid > totalDue) {
+      const actualPaidBefore = roundMoney(Math.max(totalPaid - paymentAmount, 0));
+      if (actualPaidBefore >= totalDue) {
+        throw createHttpError(400, "Rent schedule is already paid");
+      }
       throw createHttpError(
         400,
-        `Payment exceeds outstanding balance of ${outstandingBeforePayment.toFixed(2)}`
+        `Payment exceeds outstanding balance of ${roundMoney(Math.max(totalDue - actualPaidBefore, 0)).toFixed(2)}`
       );
     }
 
-    await client.query(
-      `INSERT INTO payments (rent_schedule_id, amount, payment_method, transaction_id)
-       VALUES ($1, $2, $3, $4)`,
-      [scheduleId, paymentAmount, data.method, data.txn_id || null]
-    );
-
-    const totalPaid = paidBeforeThisPayment + paymentAmount;
     const status = getPaymentStatus(totalPaid, totalDue);
-
-    await client.query(
-      `UPDATE rent_schedules
-       SET status = $1
-       WHERE id = $2`,
-      [status, scheduleId]
-    );
-
-    await client.query("COMMIT");
+    await RentSchedule.updateOne({ _id: schedule._id }, { $set: { status } });
 
     return {
       totalPaid,
       totalDue,
-      outstanding: Math.max(totalDue - totalPaid, 0),
+      outstanding: roundMoney(Math.max(totalDue - totalPaid, 0)),
       status,
     };
   } catch (error) {
-    await client.query("ROLLBACK");
+    await Payment.deleteOne({ _id: created._id }).catch(() => {});
     throw error;
-  } finally {
-    client.release();
   }
 };
 
 const applyLateFees = async () => {
-  const result = await pool.query(`
-    UPDATE rent_schedules rs
-    SET late_fee = ROUND(rs.amount * (u.late_fee_percentage / 100.0), 2)
-    FROM tenancies t
-    JOIN units u ON u.id = t.unit_id
-    WHERE rs.tenancy_id = t.id
-      AND rs.status != 'paid'
-      AND COALESCE(rs.late_fee, 0) = 0
-      AND u.late_fee_percentage > 0
-      AND CURRENT_DATE > (rs.due_date + (COALESCE(u.grace_period_days, 0) || ' days')::INTERVAL)::DATE
-    RETURNING rs.id, rs.tenancy_id, rs.amount, rs.late_fee, rs.due_date
-  `);
+  const today = todayDateString();
 
-  if (result.rowCount === 0) {
+  const candidateSchedules = await RentSchedule.find({
+    status: { $ne: "paid" },
+    $or: [{ late_fee: 0 }, { late_fee: null }, { late_fee: { $exists: false } }],
+  }).lean();
+
+  if (candidateSchedules.length === 0) {
     return { appliedCount: 0, notificationsSent: 0 };
   }
 
-  const rentScheduleIds = result.rows.map((row) => row.id);
-  const recipientRes = await pool.query(
-    `SELECT rs.id, u.email, un.late_fee_percentage
-     FROM rent_schedules rs
-     JOIN tenancies t ON t.id = rs.tenancy_id
-     JOIN units un ON un.id = t.unit_id
-     JOIN users u ON u.id = t.tenant_id
-     WHERE rs.id = ANY($1::int[])`,
-    [rentScheduleIds]
-  );
+  const tenancyIds = [...new Set(candidateSchedules.map((s) => String(s.tenancy_id)))];
+  const tenancies = await Tenancy.find({ _id: { $in: tenancyIds } }).lean();
+  const tenancyById = new Map(tenancies.map((t) => [String(t._id), t]));
 
-  const emailByScheduleId = new Map(
-    recipientRes.rows.map((row) => [row.id, { email: row.email, percentage: row.late_fee_percentage }])
-  );
+  const unitIds = [...new Set(tenancies.map((t) => String(t.unit_id)))];
+  const units = await Unit.find({ _id: { $in: unitIds } }).lean();
+  const unitById = new Map(units.map((u) => [String(u._id), u]));
+
+  const tenantIds = [...new Set(tenancies.map((t) => String(t.tenant_id)))];
+  const tenants = await User.find({ _id: { $in: tenantIds } }, { email: 1 }).lean();
+  const tenantById = new Map(tenants.map((u) => [String(u._id), u]));
+
+  const appliedRows = [];
+
+  for (const schedule of candidateSchedules) {
+    const tenancy = tenancyById.get(String(schedule.tenancy_id));
+    if (!tenancy) continue;
+    const unit = unitById.get(String(tenancy.unit_id));
+    if (!unit || !(toNumber(unit.late_fee_percentage) > 0) || !schedule.due_date) continue;
+
+    const graceDeadline = addDays(schedule.due_date, toNumber(unit.grace_period_days));
+    if (!graceDeadline || today <= graceDeadline) continue;
+
+    const lateFee = roundMoney(toNumber(schedule.amount) * (toNumber(unit.late_fee_percentage) / 100));
+
+    const updated = await RentSchedule.findOneAndUpdate(
+      {
+        _id: schedule._id,
+        status: { $ne: "paid" },
+        $or: [{ late_fee: 0 }, { late_fee: null }, { late_fee: { $exists: false } }],
+      },
+      { $set: { late_fee: lateFee } },
+      { returnDocument: "after" }
+    ).lean();
+
+    if (updated) {
+      const tenant = tenantById.get(String(tenancy.tenant_id));
+      appliedRows.push({
+        amount: updated.amount,
+        late_fee: updated.late_fee,
+        due_date: updated.due_date,
+        email: tenant?.email || null,
+        percentage: unit.late_fee_percentage,
+      });
+    }
+  }
 
   let notificationsSent = 0;
-  for (const row of result.rows) {
-    const info = emailByScheduleId.get(row.id);
-    if (!info || !info.email) {
-      continue;
-    }
-
-    const sent = await sendLateFeeNotice(info.email, row.amount, row.late_fee, row.due_date, info.percentage);
+  for (const row of appliedRows) {
+    if (!row.email) continue;
+    const sent = await sendLateFeeNotice(row.email, row.amount, row.late_fee, row.due_date, row.percentage);
     if (sent) {
       notificationsSent += 1;
     }
   }
 
-  return { appliedCount: result.rowCount, notificationsSent };
+  return { appliedCount: appliedRows.length, notificationsSent };
 };
 
 const autoGenerateRentSchedules = async () => {
   // Get all active tenancies
-  const activeTenanciesRes = await pool.query(
-    `SELECT id, move_in_date FROM tenancies WHERE is_active = TRUE`
-  );
+  const activeTenancies = await Tenancy.find(
+    { is_active: true },
+    { _id: 1, move_in_date: 1 }
+  ).lean();
 
   const now = new Date();
   const targetYear = now.getFullYear();
   const targetMonth = now.getMonth() + 1; // 1-indexed current month
 
-  for (const tenancy of activeTenanciesRes.rows) {
-    const tenancyId = tenancy.id;
+  for (const tenancy of activeTenancies) {
+    const tenancyId = String(tenancy._id);
     const moveInDate = tenancy.move_in_date;
 
     if (!moveInDate) continue;
 
     // Get the latest generated rent schedule for this tenancy
-    const latestRes = await pool.query(
-      `SELECT month, year FROM rent_schedules
-       WHERE tenancy_id = $1
-       ORDER BY year DESC, month DESC
-       LIMIT 1`,
-      [tenancyId]
-    );
+    const latest = await RentSchedule.findOne(
+      { tenancy_id: tenancy._id },
+      { month: 1, year: 1 }
+    )
+      .sort({ year: -1, month: -1 })
+      .lean();
 
     let startMonth, startYear;
-    if (latestRes.rows.length > 0) {
-      const latest = latestRes.rows[0];
+    if (latest) {
       startMonth = latest.month + 1;
       startYear = latest.year;
       if (startMonth > 12) {
@@ -303,7 +382,10 @@ const autoGenerateRentSchedules = async () => {
       } catch (err) {
         // Ignore duplicate rent schedules error (status 409)
         if (err.status !== 409) {
-          console.error(`[Auto-Generate] Failed for tenancy ${tenancyId}, period ${currMonth}/${currYear}:`, err.message);
+          console.error(
+            `[Auto-Generate] Failed for tenancy ${tenancyId}, period ${currMonth}/${currYear}:`,
+            err.message
+          );
         }
       }
 

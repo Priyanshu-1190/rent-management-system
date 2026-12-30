@@ -1,10 +1,13 @@
 import { cookies } from "next/headers";
 
 export const COOKIE_NAME = "auth_token";
-if (!process.env.BACKEND_URL) {
+const backendUrl = process.env.BACKEND_URL;
+if (!backendUrl) {
   throw new Error("Missing required environment variable: BACKEND_URL");
 }
-export const BACKEND_URL = process.env.BACKEND_URL;
+export const BACKEND_URL = /^https?:\/\//i.test(backendUrl)
+  ? backendUrl
+  : `https://${backendUrl}`;
 
 export const COOKIE_OPTIONS: {
   httpOnly: boolean;

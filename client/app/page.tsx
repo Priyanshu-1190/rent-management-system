@@ -67,7 +67,7 @@ export default function Home() {
   const [properties, setProperties] = useState<Property[]>([]);
   const [propName, setPropName] = useState("");
   const [propAddress, setPropAddress] = useState("");
-  const [selectedPropertyId, setSelectedPropertyId] = useState<number | null>(
+  const [selectedPropertyId, setSelectedPropertyId] = useState<string | null>(
     null,
   );
   const [unitName, setUnitName] = useState("");
@@ -81,11 +81,11 @@ export default function Home() {
   const [showAccountDetails, setShowAccountDetails] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [deletingProperty, setDeletingProperty] = useState<{
-    id: number;
+    id: string;
     name: string;
   } | null>(null);
   const [deletingUnit, setDeletingUnit] = useState<{
-    id: number;
+    id: string;
     name: string;
   } | null>(null);
   const [editingUnit, setEditingUnit] = useState<Unit | null>(null);
@@ -161,12 +161,12 @@ export default function Home() {
     top: number;
     width: number;
     height: number;
-    propertyId: number;
+    propertyId: string;
   } | null>(null);
   const [morphPhase, setMorphPhase] = useState<
     "idle" | "morphing-in" | "expanded" | "morphing-out"
   >("idle");
-  const [preloadedUnits, setPreloadedUnits] = useState<Record<number, Unit[]>>(
+  const [preloadedUnits, setPreloadedUnits] = useState<Record<string, Unit[]>>(
     {},
   );
   const modalRef = useRef<HTMLDivElement>(null);
@@ -191,7 +191,7 @@ export default function Home() {
     top: number;
     width: number;
     height: number;
-    unitId: number;
+    unitId: string;
   } | null>(null);
   const [unitMorphPhase, setUnitMorphPhase] = useState<
     "idle" | "morphing-in" | "expanded" | "morphing-out"
@@ -218,7 +218,7 @@ export default function Home() {
     top: number;
     width: number;
     height: number;
-    propertyId: number;
+    propertyId: string;
   } | null>(null);
   const [editPropMorphPhase, setEditPropMorphPhase] = useState<
     "idle" | "morphing-in" | "expanded" | "morphing-out"
@@ -245,7 +245,7 @@ export default function Home() {
     top: number;
     width: number;
     height: number;
-    unitId: number;
+    unitId: string;
   } | null>(null);
   const [editUnitMorphPhase, setEditUnitMorphPhase] = useState<
     "idle" | "morphing-in" | "expanded" | "morphing-out"
@@ -271,7 +271,7 @@ export default function Home() {
   const [receivedInvites, setReceivedInvites] = useState<Invite[]>([]);
   const [availableUnits, setAvailableUnits] = useState<AvailableUnit[]>([]);
   const [inviteEmail, setInviteEmail] = useState("");
-  const [inviteUnitId, setInviteUnitId] = useState<number | null>(null);
+  const [inviteUnitId, setInviteUnitId] = useState<string | null>(null);
   const [inviteDeposit, setInviteDeposit] = useState("");
   const [inviteMoveIn, setInviteMoveIn] = useState("");
   const [inviteMessage, setInviteMessage] = useState("");
@@ -1052,7 +1052,7 @@ export default function Home() {
   };
 
   const prefetchPropertyUnits = async (propsList: Property[]) => {
-    const cache: Record<number, Unit[]> = {};
+    const cache: Record<string, Unit[]> = {};
     await Promise.all(
       propsList.map(async (p) => {
         try {
@@ -1314,7 +1314,7 @@ export default function Home() {
   };
 
   // ── Owner: delete property picture ──
-  const handleDeleteImage = async (imageId: number) => {
+  const handleDeleteImage = async (imageId: string) => {
     if (!confirm("Are you sure you want to delete this picture?")) return;
     setLoading(true);
     setNotice("");
@@ -1387,7 +1387,7 @@ export default function Home() {
     }
   };
 
-  const handleKickTenant = async (tenancyId: number) => {
+  const handleKickTenant = async (tenancyId: string) => {
     const confirmed = window.confirm(
       "Are you sure you want to remove this tenant from the unit? This will end the active tenancy.",
     );
@@ -1404,8 +1404,9 @@ export default function Home() {
 
       setNotice("Tenant removed successfully.");
 
-      // Refresh dashboard overview
+      // Refresh dashboard overview and available units for invites
       await loadDashboard();
+      await loadAvailableUnits();
 
       // Refresh unit details modal view
       if (viewingUnitDetails?.unit_id) {
@@ -1424,7 +1425,7 @@ export default function Home() {
   };
 
   // ── Owner: load units for a property ──
-  const loadUnits = async (propertyId: number) => {
+  const loadUnits = async (propertyId: string) => {
     try {
       const res = await fetch(`/api/proxy/units/property/${propertyId}`);
       const body = await res.json();
@@ -1437,7 +1438,7 @@ export default function Home() {
   };
 
   const handleViewUnitDetails = async (
-    unitId: number,
+    unitId: string,
     e?: React.MouseEvent,
   ) => {
     setLoading(true);
@@ -2101,7 +2102,7 @@ export default function Home() {
     }, 320);
   };
 
-  const refreshViewingPropertyUnits = async (propertyId: number) => {
+  const refreshViewingPropertyUnits = async (propertyId: string) => {
     try {
       const res = await fetch(`/api/proxy/units/property/${propertyId}`);
       const body = await res.json();
@@ -2294,7 +2295,7 @@ export default function Home() {
     }
   };
 
-  const downloadReceipt = async (paymentId: number) => {
+  const downloadReceipt = async (paymentId: string) => {
     setNotice("");
 
     try {
@@ -2395,7 +2396,7 @@ export default function Home() {
     }
   };
 
-  const handleAcceptInvite = async (inviteId: number) => {
+  const handleAcceptInvite = async (inviteId: string) => {
     setLoading(true);
     setNotice("");
     try {
@@ -2414,7 +2415,7 @@ export default function Home() {
     }
   };
 
-  const handleDeclineInvite = async (inviteId: number) => {
+  const handleDeclineInvite = async (inviteId: string) => {
     setLoading(true);
     setNotice("");
     try {
@@ -2434,7 +2435,7 @@ export default function Home() {
     }
   };
 
-  const handleCancelInvite = async (inviteId: number) => {
+  const handleCancelInvite = async (inviteId: string) => {
     setLoading(true);
     setNotice("");
     try {
@@ -2934,7 +2935,7 @@ export default function Home() {
                       className="rounded-md border border-[#cbd5e1] px-3 py-2 text-[#0f172a] outline-none focus:border-[#3b82f6]"
                       value={selectedPropertyId ?? ""}
                       onChange={(e) => {
-                        const id = Number(e.target.value) || null;
+                        const id = e.target.value || null;
                         setSelectedPropertyId(id);
                         if (id) loadUnits(id);
                         else setPropertyUnits([]);

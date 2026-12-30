@@ -39,7 +39,7 @@ export function HeaderNav({
           ) : null}
           {user ? (
             <p className="text-sm text-[#475569]">
-              Signed in as {user.role} #{user.id}
+              Signed in as {user.name || user.email || `${user.role} #${user.id}`}
             </p>
           ) : null}
         </div>

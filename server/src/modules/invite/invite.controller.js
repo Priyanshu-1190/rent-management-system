@@ -9,7 +9,9 @@ const {
   cancelInvite,
   getAvailableUnitsForOwner,
 } = require("./invite.service");
+const { getOwnerUnitDetails } = require("../tenancy/tenancy.service");
 const cache = require("../../utils/cache.service");
+const { isValidObjectId } = require("../../utils/mongo");
 
 /**
  * POST /api/invites — Owner sends an invite to a tenant email.
@@ -20,6 +22,19 @@ const sendInvite = async (req, res, next) => {
       return res.status(403).json({ error: "Only owners can send invites" });
     }
 
+    if (!isValidObjectId(req.body.unit_id)) {
+      return res.status(400).json({ error: "Valid unit_id is required" });
+    }
+
+    if (!req.body.tenant_email || !String(req.body.tenant_email).trim()) {
+      return res.status(400).json({ error: "Tenant email is required" });
+    }
+
+    const ownerUnit = await getOwnerUnitDetails(req.user.id, req.body.unit_id);
+    if (!ownerUnit) {
+      return res.status(404).json({ error: "Unit not found" });
+    }
+
     // Check unit isn't already occupied
     if (await unitHasActiveTenancy(req.body.unit_id)) {
       return res.status(409).json({ error: "Unit already has an active tenant" });
@@ -28,12 +43,14 @@ const sendInvite = async (req, res, next) => {
     const invite = await createInvite({
       owner_id: req.user.id,
       ...req.body,
-      tenant_email: req.body.tenant_email.toLowerCase(),
+      tenant_email: String(req.body.tenant_email).toLowerCase().trim(),
     });
+
+    cache.del(`available_units_owner_${req.user.id}`);
 
     return res.status(201).json(invite);
   } catch (error) {
-    if (error.code === "23505") {
+    if (error.code === 11000) {
       return res.status(409).json({ error: "A pending invite already exists for this unit" });
     }
     return next(error);
@@ -81,7 +98,11 @@ const acceptInvite = async (req, res, next) => {
       return res.status(403).json({ error: "Only tenants can accept invites" });
     }
 
-    const inviteId = Number(req.params.id);
+    const inviteId = req.params.id;
+    if (!isValidObjectId(inviteId)) {
+      return res.status(400).json({ error: "Valid invite id is required" });
+    }
+
     const invite = await getInviteById(inviteId);
 
     if (!invite) {
@@ -112,7 +133,7 @@ const acceptInvite = async (req, res, next) => {
 
     return res.json({ message: "Invite accepted, tenancy created", tenancy });
   } catch (error) {
-    if (error.code === "23505") {
+    if (error.code === 11000) {
       return res.status(409).json({ error: "Unit already has an active tenant" });
     }
     return next(error);
@@ -128,7 +149,11 @@ const declineInvite = async (req, res, next) => {
       return res.status(403).json({ error: "Only tenants can decline invites" });
     }
 
-    const inviteId = Number(req.params.id);
+    const inviteId = req.params.id;
+    if (!isValidObjectId(inviteId)) {
+      return res.status(400).json({ error: "Valid invite id is required" });
+    }
+
     const invite = await getInviteById(inviteId);
 
     if (!invite) {
@@ -144,6 +169,7 @@ const declineInvite = async (req, res, next) => {
     }
 
     const updated = await respondToInvite(inviteId, "declined");
+    cache.del(`available_units_owner_${invite.owner_id}`);
     return res.json({ message: "Invite declined", invite: updated });
   } catch (error) {
     return next(error);
@@ -159,7 +185,11 @@ const removeInvite = async (req, res, next) => {
       return res.status(403).json({ error: "Only owners can cancel invites" });
     }
 
-    const inviteId = Number(req.params.id);
+    const inviteId = req.params.id;
+    if (!isValidObjectId(inviteId)) {
+      return res.status(400).json({ error: "Valid invite id is required" });
+    }
+
     const deleted = await cancelInvite(inviteId, req.user.id);
 
     if (!deleted) {

@@ -3,6 +3,7 @@ const helmet = require("helmet");
 const cors = require("cors");
 const cookieParser = require("cookie-parser");
 require("dotenv").config();
+const { connectDB } = require("./config/db");
 const { authLimiter, inviteLimiter, apiLimiter } = require("./middleware/rateLimiter.middleware");
 
 const app = express();
@@ -12,8 +13,13 @@ app.use(helmet());
 
 app.use(cookieParser());
 
+const configuredClientUrl = process.env.CLIENT_URL || "http://localhost:3000";
+const clientOrigin = /^https?:\/\//i.test(configuredClientUrl)
+  ? new URL(configuredClientUrl).origin
+  : new URL(`https://${configuredClientUrl}`).origin;
+
 app.use(cors({
-  origin: process.env.CLIENT_URL || "http://localhost:3000",
+  origin: clientOrigin,
   credentials: true,
 }));
 app.use(express.json());
@@ -55,9 +61,7 @@ app.get("/protected", protect, (req, res) => {
 const { errorHandler } = require("./middleware/error.middleware");
 app.use(errorHandler);
 
-// Initialize scheduled jobs (late fees + reminders)
 const { initScheduler } = require("./scheduler");
-initScheduler();
 
 // Graceful error handling
 process.on("unhandledRejection", (reason) => {
@@ -81,6 +85,18 @@ server.on("error", (error) => {
   }
 });
 
-server.listen(PORT, () => {
-  console.log(`Server running on port ${PORT}`);
-});
+const startServer = async () => {
+  try {
+    await connectDB();
+    // Initialize scheduled jobs (late fees + reminders) after DB is ready
+    initScheduler();
+    server.listen(PORT, () => {
+      console.log(`Server running on port ${PORT}`);
+    });
+  } catch (error) {
+    console.error("[STARTUP ERROR] Failed to connect to MongoDB:", error.message);
+    process.exit(1);
+  }
+};
+
+startServer();

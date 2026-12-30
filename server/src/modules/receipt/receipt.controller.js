@@ -1,10 +1,11 @@
 const { getReceiptPayment, generateReceipt } = require("./receipt.service");
+const { isValidObjectId } = require("../../utils/mongo");
 
 const downloadReceipt = async (req, res) => {
   try {
-    const paymentId = Number(req.params.id);
+    const paymentId = req.params.id;
 
-    if (!Number.isInteger(paymentId) || paymentId <= 0) {
+    if (!isValidObjectId(paymentId)) {
       return res.status(400).json({ error: "Valid payment id is required" });
     }
 

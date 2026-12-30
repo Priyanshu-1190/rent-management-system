@@ -1,4 +1,16 @@
-const { createProperty, getOwnerProperties, deleteOwnerProperty, updateOwnerProperty, updatePropertyLeaseAgreement } = require("./property.service");
+const path = require("path");
+const fs = require("fs");
+const {
+  createProperty,
+  getOwnerProperties,
+  deleteOwnerProperty,
+  updateOwnerProperty,
+  updatePropertyLeaseAgreement,
+  addPropertyImage,
+  deletePropertyImage,
+} = require("./property.service");
+const { isValidObjectId } = require("../../utils/mongo");
+const cache = require("../../utils/cache.service");
 
 const addProperty = async (req, res, next) => {
   try {
@@ -32,8 +44,8 @@ const editProperty = async (req, res, next) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    const propertyId = Number(req.params.id);
-    if (!Number.isInteger(propertyId) || propertyId <= 0) {
+    const propertyId = req.params.id;
+    if (!isValidObjectId(propertyId)) {
       return res.status(400).json({ error: "Valid property id is required" });
     }
 
@@ -53,6 +65,8 @@ const editProperty = async (req, res, next) => {
     if (!updated) {
       return res.status(404).json({ error: "Property not found" });
     }
+
+    cache.del(`available_units_owner_${req.user.id}`);
 
     return res.json(updated);
   } catch (error) {
@@ -79,8 +93,8 @@ const removeProperty = async (req, res, next) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    const propertyId = Number(req.params.id);
-    if (!Number.isInteger(propertyId) || propertyId <= 0) {
+    const propertyId = req.params.id;
+    if (!isValidObjectId(propertyId)) {
       return res.status(400).json({ error: "Valid property id is required" });
     }
 
@@ -88,6 +102,8 @@ const removeProperty = async (req, res, next) => {
     if (!deleted) {
       return res.status(404).json({ error: "Property not found" });
     }
+
+    cache.del(`available_units_owner_${req.user.id}`);
 
     return res.json({ message: "Property deleted" });
   } catch (error) {
@@ -101,13 +117,14 @@ const updateLeaseAgreement = async (req, res, next) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    const propertyId = Number(req.params.id);
-    if (!Number.isInteger(propertyId) || propertyId <= 0) {
+    const propertyId = req.params.id;
+    if (!isValidObjectId(propertyId)) {
       return res.status(400).json({ error: "Valid property id is required" });
     }
 
     const { lease_agreement } = req.body;
-    const leaseText = lease_agreement !== undefined && lease_agreement !== null ? String(lease_agreement) : null;
+    const leaseText =
+      lease_agreement !== undefined && lease_agreement !== null ? String(lease_agreement) : null;
 
     const updated = await updatePropertyLeaseAgreement(req.user.id, propertyId, leaseText);
 
@@ -115,15 +132,13 @@ const updateLeaseAgreement = async (req, res, next) => {
       return res.status(404).json({ error: "Property not found" });
     }
 
+    cache.del(`available_units_owner_${req.user.id}`);
+
     return res.json(updated);
   } catch (error) {
     return next(error);
   }
 };
-
-const path = require("path");
-const fs = require("fs");
-const { addPropertyImage, deletePropertyImage } = require("./property.service");
 
 const uploadDir = path.join(__dirname, "../../../uploads/properties");
 if (!fs.existsSync(uploadDir)) {
@@ -153,8 +168,8 @@ const uploadPropertyImages = async (req, res, next) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    const propertyId = Number(req.params.id);
-    if (!Number.isInteger(propertyId) || propertyId <= 0) {
+    const propertyId = req.params.id;
+    if (!isValidObjectId(propertyId)) {
       return res.status(400).json({ error: "Valid property id is required" });
     }
 
@@ -186,8 +201,8 @@ const removePropertyImage = async (req, res, next) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    const imageId = Number(req.params.imageId);
-    if (!Number.isInteger(imageId) || imageId <= 0) {
+    const imageId = req.params.imageId;
+    if (!isValidObjectId(imageId)) {
       return res.status(400).json({ error: "Valid image id is required" });
     }
 
@@ -215,5 +230,5 @@ module.exports = {
   updateLeaseAgreement,
   getPropertyImageFile,
   uploadPropertyImages,
-  removePropertyImage
+  removePropertyImage,
 };

@@ -1,7 +1,8 @@
 const { z } = require("zod");
+const { OBJECT_ID_REGEX } = require("../../utils/mongo");
 
 const generateRentSchema = z.object({
-  tenancy_id: z.coerce.number().int().positive("Valid tenancy_id is required"),
+  tenancy_id: z.string().trim().regex(OBJECT_ID_REGEX, "Valid tenancy_id is required"),
   month: z.coerce
     .number()
     .int()

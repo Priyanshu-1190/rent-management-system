@@ -7,7 +7,7 @@ import { fetcher } from "../lib/fetcher";
 
 type Tenant = {
   type: "tenant" | "invited";
-  tenant_id: number | null;
+  tenant_id: string | null;
   name: string | null;
   email: string;
   property_name: string;
@@ -16,7 +16,7 @@ type Tenant = {
   move_out_date: string | null;
   status: "active" | "past" | "invited" | "accepted" | "declined";
   deposit: number;
-  tenancy_id: number;
+  tenancy_id: string;
 };
 
 function formatDate(value: string | null) {

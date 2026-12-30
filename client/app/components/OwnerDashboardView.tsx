@@ -5,7 +5,7 @@ import { Metric, DataTable, Th, Td, StatusLabel } from "./ui/Primitives";
 
 function groupRentsByTenant(rentStatus: OwnerDashboard["rent_status"]) {
   const tenants = new Map<
-    number,
+    string,
     {
       tenantName: string;
       tenantEmail: string | null;
@@ -38,8 +38,8 @@ function groupRentsByUnit(rents: OwnerDashboard["rent_status"]) {
   const units = new Map<
     string,
     {
-      propertyId: number;
-      unitId: number;
+      propertyId: string;
+      unitId: string;
       propertyName: string;
       unitName: string;
       rents: OwnerDashboard["rent_status"];
@@ -74,20 +74,20 @@ export function OwnerDashboardView({
   dashboard: OwnerDashboard;
   onViewProperty: (property: any, e: React.MouseEvent) => void;
   onLogPayment: (rent: any) => void;
-  downloadReceipt: (id: number) => void;
+  downloadReceipt: (id: string) => void;
 }) {
   // Local states for filtering, search, sorting and accordion states
   const [paymentSearchTerm, setPaymentSearchTerm] = useState("");
   const [paymentStatusFilter, setPaymentStatusFilter] = useState("all");
   const [paymentSortOption, setPaymentSortOption] = useState("tenant-name-asc");
   const [expandedTenantPayments, setExpandedTenantPayments] = useState<
-    Record<number, boolean>
+    Record<string, boolean>
   >({});
   const [expandedUnitPayments, setExpandedUnitPayments] = useState<
     Record<string, boolean>
   >({});
   const [expandedReceipts, setExpandedReceipts] = useState<
-    Record<number, boolean>
+    Record<string, boolean>
   >({});
 
   // Filtered and sorted list of tenants for Payment Status Accordion
@@ -422,7 +422,12 @@ export function OwnerDashboardView({
                 "from-emerald-400 to-teal-600",
                 "from-orange-400 to-red-500",
               ];
-              const gradientIdx = (tenant.tenantId || 0) % gradientClasses.length;
+              const idStr = String(tenant.tenantId || "");
+              const hash = Array.from(idStr).reduce(
+                (acc, ch) => (acc * 31 + ch.charCodeAt(0)) >>> 0,
+                0,
+              );
+              const gradientIdx = hash % gradientClasses.length;
               const avatarGradient = gradientClasses[gradientIdx];
 
               return (

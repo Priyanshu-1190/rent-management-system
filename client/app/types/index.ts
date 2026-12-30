@@ -1,7 +1,7 @@
 export type Role = "owner" | "tenant";
 
 export type User = {
-  id: number;
+  id: string;
   email?: string;
   role: Role;
   name?: string;
@@ -23,7 +23,7 @@ export type OwnerDashboard = {
     total_pending: number;
   };
   properties: Array<{
-    property_id: number;
+    property_id: string;
     property_name: string;
     total_units: number;
     occupied_units: number;
@@ -32,10 +32,10 @@ export type OwnerDashboard = {
     total_pending: number;
   }>;
   rent_status: Array<{
-    rent_id: number;
-    tenant_id: number;
-    property_id: number;
-    unit_id: number;
+    rent_id: string;
+    tenant_id: string;
+    property_id: string;
+    unit_id: string;
     property_name: string;
     unit_name: string;
     tenant_name: string;
@@ -51,7 +51,7 @@ export type OwnerDashboard = {
     due_in_days: number | null;
     overdue_by_days: number | null;
     payments: Array<{
-      payment_id: number;
+      payment_id: string;
       amount: number;
       payment_method: string | null;
       payment_date: string;
@@ -67,7 +67,7 @@ export type TenantDashboard = {
     total_pending: number;
   };
   rent_history: Array<{
-    rent_id: number;
+    rent_id: string;
     property_name: string;
     unit_name: string;
     month: number;
@@ -80,7 +80,7 @@ export type TenantDashboard = {
     due_in_days: number | null;
     overdue_by_days: number | null;
     payments: Array<{
-      payment_id: number;
+      payment_id: string;
       amount: number;
       payment_method: string | null;
       payment_date: string;
@@ -88,7 +88,7 @@ export type TenantDashboard = {
     }>;
   }>;
   active_tenancy?: {
-    property_id: number;
+    property_id: string;
     property_name: string;
     property_address: string | null;
     property_lease_agreement?: string | null;
@@ -99,7 +99,7 @@ export type TenantDashboard = {
     deposit: number;
   } | null;
   active_tenancies?: Array<{
-    property_id: number;
+    property_id: string;
     property_name: string;
     property_address: string | null;
     property_lease_agreement?: string | null;
@@ -112,17 +112,17 @@ export type TenantDashboard = {
 };
 
 export type Property = {
-  id: number;
+  id: string;
   name: string;
   address: string | null;
   lease_agreement?: string | null;
   created_at: string;
-  images?: Array<{ id: number; image_path: string }>;
+  images?: Array<{ id: string; image_path: string }>;
 };
 
 export type Unit = {
-  id: number;
-  property_id: number;
+  id: string;
+  property_id: string;
   name: string;
   rent_amount: number;
   due_day: number;
@@ -132,18 +132,18 @@ export type Unit = {
   unit_lease_agreement?: string | null;
   property_name?: string;
   property_lease_agreement?: string | null;
-  tenancy_id?: number | null;
+  tenancy_id?: string | null;
   move_in_date?: string | null;
   deposit?: number | null;
   is_active?: boolean;
-  tenant_id?: number | null;
+  tenant_id?: string | null;
   tenant_name?: string | null;
   tenant_email?: string | null;
 };
 
 export type Invite = {
-  id: number;
-  unit_id: number;
+  id: string;
+  unit_id: string;
   unit_name: string;
   rent_amount?: number;
   property_name: string;
@@ -160,17 +160,17 @@ export type Invite = {
 };
 
 export type AvailableUnit = {
-  id: number;
+  id: string;
   name: string;
   rent_amount: number;
   property_name: string;
-  property_id: number;
+  property_id: string;
 };
 
 export type UnitDetails = {
-  unit_id?: number;
+  unit_id?: string;
   unit_name: string;
-  property_id?: number;
+  property_id?: string;
   property_name: string;
   rent_amount: number;
   due_day: number;
@@ -178,8 +178,8 @@ export type UnitDetails = {
   grace_period_days: number;
   unit_lease_agreement?: string | null;
   property_lease_agreement?: string | null;
-  tenancy_id?: number | null;
-  tenant_id?: number | null;
+  tenancy_id?: string | null;
+  tenant_id?: string | null;
   tenant_name?: string | null;
   tenant_email?: string | null;
   move_in_date?: string | null;
@@ -189,7 +189,7 @@ export type UnitDetails = {
 
 export type TenantDirectoryRecord = {
   type: string;
-  tenancy_id: number | string;
+  tenancy_id: string;
   name: string | null;
   email: string | null;
   property_name: string;

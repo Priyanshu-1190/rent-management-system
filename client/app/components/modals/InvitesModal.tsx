@@ -10,8 +10,8 @@ interface InvitesModalProps {
   availableUnits: AvailableUnit[];
   inviteEmail: string;
   setInviteEmail: (val: string) => void;
-  inviteUnitId: number | null;
-  setInviteUnitId: (val: number | null) => void;
+  inviteUnitId: string | null;
+  setInviteUnitId: (val: string | null) => void;
   inviteDeposit: string;
   setInviteDeposit: (val: string) => void;
   inviteMoveIn: string;
@@ -22,10 +22,10 @@ interface InvitesModalProps {
   receivedInvites: Invite[];
   loading: boolean;
   handleSendInvite: (e: FormEvent<HTMLFormElement>) => void;
-  handleCancelInvite: (id: number) => void;
-  handleAcceptInvite?: (id: number) => void;
-  handleDeclineInvite?: (id: number) => void;
-  handleRespondInvite?: (id: number, accept: boolean) => void;
+  handleCancelInvite: (id: string) => void;
+  handleAcceptInvite?: (id: string) => void;
+  handleDeclineInvite?: (id: string) => void;
+  handleRespondInvite?: (id: string, accept: boolean) => void;
 }
 
 export function InvitesModal({
@@ -111,7 +111,7 @@ export function InvitesModal({
                       className="rounded-md border border-[#cbd5e1] px-3 py-2 text-[#0f172a] outline-none focus:border-[#3b82f6]"
                       value={inviteUnitId ?? ""}
                       onChange={(e) =>
-                        setInviteUnitId(Number(e.target.value) || null)
+                        setInviteUnitId(e.target.value || null)
                       }
                       required
                     >

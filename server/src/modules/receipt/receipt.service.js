@@ -1,48 +1,69 @@
 const PDFDocument = require("pdfkit");
-const pool = require("../../config/db");
+const {
+  Payment,
+  RentSchedule,
+  Tenancy,
+  Unit,
+  Property,
+  User,
+} = require("../../models");
+const { isValidObjectId } = require("../../utils/mongo");
 
 const getReceiptPayment = async (paymentId, user) => {
-  let accessClause;
-
-  if (user.role === "owner") {
-    accessClause = "properties.owner_id = $2";
-  } else if (user.role === "tenant") {
-    accessClause = "tenancies.tenant_id = $2";
-  } else {
+  if (!isValidObjectId(paymentId) || !isValidObjectId(user?.id)) {
     return null;
   }
 
-  const result = await pool.query(
-    `
-    SELECT
-      payments.id AS payment_id,
-      payments.amount,
-      payments.payment_method,
-      payments.payment_date,
-      payments.transaction_id,
-      payments.status AS payment_status,
-      rent_schedules.month,
-      rent_schedules.year,
-      rent_schedules.amount AS rent_amount,
-      tenant.name AS tenant_name,
-      tenant.email AS tenant_email,
-      owners.name AS owner_name,
-      properties.name AS property_name,
-      units.name AS unit_name
-    FROM payments
-    INNER JOIN rent_schedules ON rent_schedules.id = payments.rent_schedule_id
-    INNER JOIN tenancies ON tenancies.id = rent_schedules.tenancy_id
-    INNER JOIN users AS tenant ON tenant.id = tenancies.tenant_id
-    INNER JOIN units ON units.id = tenancies.unit_id
-    INNER JOIN properties ON properties.id = units.property_id
-    INNER JOIN users AS owners ON owners.id = properties.owner_id
-    WHERE payments.id = $1
-      AND ${accessClause}
-    `,
-    [paymentId, user.id]
-  );
+  if (user.role !== "owner" && user.role !== "tenant") {
+    return null;
+  }
 
-  return result.rows[0];
+  const payment = await Payment.findById(paymentId).lean();
+  if (!payment) return null;
+
+  const schedule = await RentSchedule.findById(payment.rent_schedule_id).lean();
+  if (!schedule) return null;
+
+  const tenancy = await Tenancy.findById(schedule.tenancy_id).lean();
+  if (!tenancy) return null;
+
+  const unit = await Unit.findById(tenancy.unit_id).lean();
+  if (!unit) return null;
+
+  const property = await Property.findById(unit.property_id).lean();
+  if (!property) return null;
+
+  if (user.role === "owner" && String(property.owner_id) !== String(user.id)) {
+    return null;
+  }
+
+  if (user.role === "tenant" && String(tenancy.tenant_id) !== String(user.id)) {
+    return null;
+  }
+
+  const [tenant, owner] = await Promise.all([
+    User.findById(tenancy.tenant_id, { name: 1, email: 1 }).lean(),
+    User.findById(property.owner_id, { name: 1 }).lean(),
+  ]);
+
+  if (!tenant || !owner) return null;
+
+  return {
+    payment_id: String(payment._id),
+    amount: payment.amount,
+    payment_method: payment.payment_method,
+    payment_date: payment.payment_date,
+    transaction_id: payment.transaction_id,
+    payment_status: payment.status,
+    month: schedule.month,
+    year: schedule.year,
+    rent_amount: schedule.amount,
+    tenant_name: tenant.name,
+    tenant_email: tenant.email,
+    owner_name: owner.name,
+    property_name: property.name,
+    unit_name: unit.name,
+  };
 };
 
 const formatMoney = (amount) =>
