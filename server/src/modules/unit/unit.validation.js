@@ -1,7 +1,7 @@
 const { z } = require("zod");
 
 const createUnitSchema = z.object({
-  name: z.string().min(1, "Unit name is required"),
+  name: z.string().trim().min(1, "Unit name is required"),
   rent_amount: z.coerce.number().positive("Rent amount must be greater than 0"),
   due_day: z.coerce
     .number()

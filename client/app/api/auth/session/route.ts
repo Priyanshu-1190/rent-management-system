@@ -24,23 +24,29 @@ export async function GET() {
   }
 
   // Check expiry
-  if (
-    typeof payload.exp === "number" &&
-    payload.exp * 1000 < Date.now()
-  ) {
+  if (typeof payload.exp === "number" && payload.exp * 1000 < Date.now()) {
     const cookieStore = await cookies();
     cookieStore.delete(COOKIE_NAME);
     return NextResponse.json({ user: null });
   }
 
-  // Fetch latest user info from backend
+  // Verify token and fetch latest user info from backend
   try {
     const res = await fetch(`${BACKEND_URL}/api/auth/me`, {
-      headers: { Authorization: `Bearer ${token}` }
+      headers: { Authorization: `Bearer ${token}` },
+      cache: "no-store",
     });
+
     if (res.ok) {
       const user = await res.json();
       return NextResponse.json({ user });
+    }
+
+    // Clear cookie when backend rejects token or user no longer exists
+    if (res.status === 401 || res.status === 404) {
+      const cookieStore = await cookies();
+      cookieStore.delete(COOKIE_NAME);
+      return NextResponse.json({ user: null });
     }
   } catch (error) {
     console.error("Session proxy error fetching /me:", error);

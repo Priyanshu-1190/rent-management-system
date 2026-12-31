@@ -1,5 +1,7 @@
 const router = require("express").Router();
 const { protect } = require("../../middleware/auth.middleware");
+const { validate } = require("../../middleware/validate.middleware");
+const { sendInviteSchema } = require("./invite.validation");
 const {
   sendInvite,
   listSentInvites,
@@ -11,7 +13,7 @@ const {
 } = require("./invite.controller");
 
 // Owner endpoints
-router.post("/", protect, sendInvite);
+router.post("/", protect, validate(sendInviteSchema), sendInvite);
 router.get("/sent", protect, listSentInvites);
 router.get("/available-units", protect, listAvailableUnits);
 router.delete("/:id", protect, removeInvite);

@@ -20,7 +20,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    return NextResponse.json(data);
+    return NextResponse.json(data, { status: response.status });
   } catch (error) {
     console.error("Register proxy error:", error);
     return NextResponse.json(

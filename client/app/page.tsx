@@ -10,7 +10,7 @@ import { HeaderNav } from "./components/HeaderNav";
 import { InvitesModal } from "./components/modals/InvitesModal";
 import { PaymentModal } from "./components/modals/PaymentModal";
 import { ConfirmModal } from "./components/modals/ConfirmModal";
-import type { FormEvent, ReactNode } from "react";
+import type { FormEvent } from "react";
 
 // Re-export types, formatters, and UI primitives for backward compatibility
 export type {
@@ -35,13 +35,42 @@ import type {
   OwnerDashboard,
   TenantDashboard,
   Property,
+  PropertyDetailsView,
+  PropertyImage,
+  PropertySummary,
   Unit,
   Invite,
   AvailableUnit,
   UnitDetails,
 } from "./types";
-import { formatKolkataTime, formatMoney, formatPeriod, formatDate } from "./lib/formatters";
-import { Metric, DataTable, Th, Td, StatusLabel, InviteStatusLabel } from "./components/ui/Primitives";
+import { formatKolkataTime, formatMoney, formatDate } from "./lib/formatters";
+import { StatusLabel } from "./components/ui/Primitives";
+
+type UnitWithOptionalAliases = Unit & { unit_id?: string; unit_name?: string };
+
+function applyMorphStyles(
+  el: HTMLElement | null,
+  styles: {
+    transition?: string;
+    transform?: string;
+    opacity?: string;
+    transformOrigin?: string;
+    color?: string;
+  },
+) {
+  if (!el) return;
+  if (styles.transition !== undefined) el.style.transition = styles.transition;
+  if (styles.transform !== undefined) el.style.transform = styles.transform;
+  if (styles.opacity !== undefined) el.style.opacity = styles.opacity;
+  if (styles.transformOrigin !== undefined) {
+    el.style.transformOrigin = styles.transformOrigin;
+  }
+  if (styles.color !== undefined) el.style.color = styles.color;
+}
+
+function nowTimestamp(): number {
+  return Date.now();
+}
 
 
 export default function Home() {
@@ -98,9 +127,8 @@ export default function Home() {
   const [editPropAddress, setEditPropAddress] = useState("");
   const [viewingUnitDetails, setViewingUnitDetails] =
     useState<UnitDetails | null>(null);
-  const [viewingPropertyDetails, setViewingPropertyDetails] = useState<
-    any | null
-  >(null);
+  const [viewingPropertyDetails, setViewingPropertyDetails] =
+    useState<PropertyDetailsView | null>(null);
 
   // Lease agreement states
   const [editingLeaseProp, setEditingLeaseProp] = useState<Property | null>(
@@ -177,7 +205,7 @@ export default function Home() {
     height: number;
   } | null>(null);
   const titleRef = useRef<HTMLSpanElement>(null);
-  const [subStartRect, setSubStartRect] = useState<{
+  const [subStartRect] = useState<{
     left: number;
     top: number;
     width: number;
@@ -204,7 +232,7 @@ export default function Home() {
     height: number;
   } | null>(null);
   const unitTitleRef = useRef<HTMLHeadingElement>(null);
-  const [unitSubStartRect, setUnitSubStartRect] = useState<{
+  const [unitSubStartRect] = useState<{
     left: number;
     top: number;
     width: number;
@@ -231,7 +259,7 @@ export default function Home() {
     height: number;
   } | null>(null);
   const editPropTitleRef = useRef<HTMLHeadingElement>(null);
-  const [editPropSubStartRect, setEditPropSubStartRect] = useState<{
+  const [editPropSubStartRect] = useState<{
     left: number;
     top: number;
     width: number;
@@ -258,7 +286,7 @@ export default function Home() {
     height: number;
   } | null>(null);
   const editUnitTitleRef = useRef<HTMLHeadingElement>(null);
-  const [editUnitSubStartRect, setEditUnitSubStartRect] = useState<{
+  const [editUnitSubStartRect] = useState<{
     left: number;
     top: number;
     width: number;
@@ -296,21 +324,63 @@ export default function Home() {
 
   // Restore session from httpOnly cookie on mount
   useEffect(() => {
-    fetch("/api/auth/session")
-      .then((res) => res.json())
-      .then(async (data) => {
-        if (data.user) {
-          setUser(data.user);
-          await loadDashboard(data.user.role);
-          if (data.user.role === "owner") {
-            await loadProperties();
-            await loadSentInvites();
-            await loadAvailableUnits();
+    let active = true;
+
+    const restoreSession = async () => {
+      try {
+        const res = await fetch("/api/auth/session");
+        const data = await res.json();
+        if (!active || !data.user) return;
+
+        setUser(data.user);
+        const role: Role = data.user.role;
+        const dashPath =
+          role === "owner"
+            ? "/api/proxy/dashboard/owner"
+            : "/api/proxy/dashboard/tenant";
+
+        const dashRes = await fetch(dashPath);
+        const dashBody = await dashRes.json();
+        if (active && dashRes.ok) {
+          if (role === "owner") {
+            setOwnerDashboard(dashBody);
+            setTenantDashboard(null);
+          } else {
+            setTenantDashboard(dashBody);
+            setOwnerDashboard(null);
           }
-          if (data.user.role === "tenant") await loadReceivedInvites();
+        } else if (active && !dashRes.ok) {
+          setNotice(dashBody.error || "Dashboard request failed");
         }
-      })
-      .catch(() => {});
+
+        if (!active) return;
+
+        if (role === "owner") {
+          const [propsRes, sentRes, availRes] = await Promise.all([
+            fetch("/api/proxy/properties"),
+            fetch("/api/proxy/invites/sent"),
+            fetch("/api/proxy/invites/available-units"),
+          ]);
+          const [propsBody, sentBody, availBody] = await Promise.all([
+            propsRes.json(),
+            sentRes.json(),
+            availRes.json(),
+          ]);
+          if (!active) return;
+          setProperties(propsRes.ok ? propsBody : []);
+          setSentInvites(sentRes.ok ? sentBody : []);
+          setAvailableUnits(availRes.ok ? availBody : []);
+        } else if (role === "tenant") {
+          const recRes = await fetch("/api/proxy/invites/received");
+          const recBody = await recRes.json();
+          if (active) setReceivedInvites(recRes.ok ? recBody : []);
+        }
+      } catch {
+        // Ignore transient session restore errors on initial load
+      }
+    };
+
+    void restoreSession();
 
     fetch("/api/db-test")
       .then(async (res) => {
@@ -318,16 +388,23 @@ export default function Home() {
         if (!res.ok) throw new Error(body.error || "Backend request failed");
         return body;
       })
-      .then((res) =>
-        setApiStatus(`Database online: ${formatKolkataTime(res.data[0].now)}`),
-      )
+      .then((res) => {
+        if (active) {
+          setApiStatus(`Database online: ${formatKolkataTime(res.data[0].now)}`);
+        }
+      })
       .catch((err) => {
         console.error(err);
-        setApiStatus(
-          err.message || "Unable to reach backend database test endpoint.",
-        );
+        if (active) {
+          setApiStatus(
+            err.message || "Unable to reach backend database test endpoint.",
+          );
+        }
       });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Listen for ?invite=true query parameter to trigger invite modal
@@ -335,9 +412,12 @@ export default function Home() {
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
       if (params.get("invite") === "true") {
-        setShowInvitesModal(true);
         const newUrl = window.location.pathname;
         window.history.replaceState({}, "", newUrl);
+        const timer = window.setTimeout(() => {
+          setShowInvitesModal(true);
+        }, 0);
+        return () => window.clearTimeout(timer);
       }
     }
   }, []);
@@ -368,8 +448,15 @@ export default function Home() {
         lower.includes("declined") ||
         lower.includes("deleted");
 
-      addToast(notice, isError ? "error" : isSuccess ? "success" : "info");
-      setNotice("");
+      const currentNotice = notice;
+      const timer = window.setTimeout(() => {
+        addToast(
+          currentNotice,
+          isError ? "error" : isSuccess ? "success" : "info",
+        );
+        setNotice("");
+      }, 0);
+      return () => window.clearTimeout(timer);
     }
   }, [notice, user]);
 
@@ -402,49 +489,6 @@ export default function Home() {
       document.body.style.overflow = "";
     };
   }, [isAnyModalOpen]);
-
-  const handleKeyDownRef = useRef<(e: KeyboardEvent) => void>(() => {});
-  handleKeyDownRef.current = (e: KeyboardEvent) => {
-    if (e.key === "Escape") {
-      if (lightboxImage) {
-        setLightboxImage(null);
-      } else if (unitMorphPhase !== "idle" && unitMorphPhase !== "morphing-out") {
-        handleCloseUnitDetails();
-      } else if (editUnitMorphPhase !== "idle" && editUnitMorphPhase !== "morphing-out") {
-        handleCloseEditUnit();
-      } else if (showUnitLeaseModal) {
-        setShowUnitLeaseModal(false);
-        setEditingUnitLease(null);
-      } else if (editPropMorphPhase !== "idle" && editPropMorphPhase !== "morphing-out") {
-        handleCloseEditProperty();
-      } else if (showLeaseEditModal) {
-        setShowLeaseEditModal(false);
-        setEditingLeaseProp(null);
-      } else if (morphPhase !== "idle" && morphPhase !== "morphing-out") {
-        handleClosePropertyDetails();
-      } else if (showTenantDirectory) {
-        setShowTenantDirectory(false);
-      } else if (showInvitesModal) {
-        setShowInvitesModal(false);
-      } else if (loggingPaymentRent) {
-        setLoggingPaymentRent(null);
-      } else if (deletingUnit) {
-        setDeletingUnit(null);
-      } else if (deletingProperty) {
-        setDeletingProperty(null);
-      } else if (showLogoutConfirm) {
-        setShowLogoutConfirm(false);
-      } else if (showDeleteConfirm) {
-        setShowDeleteConfirm(false);
-      }
-    }
-  };
-
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => handleKeyDownRef.current(e);
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
 
   // Morph animation lifecycle management using FLIP for property details
   useLayoutEffect(() => {
@@ -1188,7 +1232,7 @@ export default function Home() {
         viewingPropertyDetails &&
         viewingPropertyDetails.property_id === editingProperty.id
       ) {
-        setViewingPropertyDetails((prev: any) =>
+        setViewingPropertyDetails((prev) =>
           prev ? { ...prev, property_name: editPropName } : null,
         );
       }
@@ -1239,7 +1283,7 @@ export default function Home() {
         viewingPropertyDetails &&
         viewingPropertyDetails.property_id === editingLeaseProp.id
       ) {
-        setViewingPropertyDetails((prev: any) =>
+        setViewingPropertyDetails((prev) =>
           prev ? { ...prev, lease_agreement: editLeaseText } : null,
         );
       }
@@ -1443,24 +1487,28 @@ export default function Home() {
   ) => {
     setLoading(true);
     setNotice("");
-    const animationStartTime = Date.now();
+    const animationStartTime = nowTimestamp();
 
     // Look up cached unit info so we can morph/render immediately
-    const preloadedList = Object.values(preloadedUnits).flat();
-    const unit =
-      viewingPropertyUnits.find((u) => u.id === unitId || (u as any).unit_id === unitId) ||
-      propertyUnits.find((u) => u.id === unitId || (u as any).unit_id === unitId) ||
-      preloadedList.find((u) => u.id === unitId || (u as any).unit_id === unitId);
+    const preloadedList: UnitWithOptionalAliases[] = Object.values(preloadedUnits).flat();
+    const matchUnit = (u: UnitWithOptionalAliases) =>
+      u.id === unitId || u.unit_id === unitId;
+    const unit: UnitWithOptionalAliases | undefined =
+      (viewingPropertyUnits as UnitWithOptionalAliases[]).find(matchUnit) ||
+      (propertyUnits as UnitWithOptionalAliases[]).find(matchUnit) ||
+      preloadedList.find(matchUnit);
 
     if (unit) {
       const prop =
         properties.find((p) => p.id === unit.property_id) ||
         viewingPropertyDetails;
-      const propertyName = unit.property_name || (prop ? prop.name || prop.property_name : "");
+      const propertyName =
+        unit.property_name ||
+        (prop ? ("name" in prop ? prop.name : prop.property_name) : "");
 
       setViewingUnitDetails({
-        unit_id: unit.id || (unit as any).unit_id,
-        unit_name: unit.name || (unit as any).unit_name || "",
+        unit_id: unit.id || unit.unit_id,
+        unit_name: unit.name || unit.unit_name || "",
         property_id: unit.property_id,
         property_name: propertyName || "",
         rent_amount: unit.rent_amount,
@@ -1517,7 +1565,7 @@ export default function Home() {
       const body = await res.json();
       if (!res.ok) throw new Error(body.error || "Failed to load unit details");
 
-      const elapsed = Date.now() - animationStartTime;
+      const elapsed = nowTimestamp() - animationStartTime;
       const remainingTime = 300 - elapsed;
       if (remainingTime > 0) {
         await new Promise((resolve) => setTimeout(resolve, remainingTime));
@@ -1540,7 +1588,7 @@ export default function Home() {
   };
 
   const handleViewPropertyDetails = async (
-    property: any,
+    property: PropertySummary,
     e?: React.MouseEvent,
   ) => {
     const propertyId = property.property_id;
@@ -1585,7 +1633,7 @@ export default function Home() {
       const res = await fetch(`/api/proxy/units/property/${propertyId}`);
       const body = await res.json();
       if (res.ok) {
-        const elapsed = Date.now() - animationStartTime;
+        const elapsed = nowTimestamp() - animationStartTime;
         const remainingTime = 300 - elapsed;
         if (remainingTime > 0) {
           await new Promise((resolve) => setTimeout(resolve, remainingTime));
@@ -1682,20 +1730,20 @@ export default function Home() {
     modal.style.opacity = "0";
     modal.style.transformOrigin = "top left";
 
-    if (title) {
-      title.style.transition =
-        "transform 320ms cubic-bezier(0.32, 0.72, 0, 1), color 250ms ease";
-      title.style.transform = `translate3d(${tDeltaX}px, ${tDeltaY}px, 0) scale(${tScaleX}, ${tScaleY})`;
-      title.style.transformOrigin = "top left";
-      title.style.color = "#2563eb";
-    }
+    applyMorphStyles(title, {
+      transition:
+        "transform 320ms cubic-bezier(0.32, 0.72, 0, 1), color 250ms ease",
+      transform: `translate3d(${tDeltaX}px, ${tDeltaY}px, 0) scale(${tScaleX}, ${tScaleY})`,
+      transformOrigin: "top left",
+      color: "#2563eb",
+    });
 
-    if (subTitle) {
-      subTitle.style.transition =
-        "transform 320ms cubic-bezier(0.32, 0.72, 0, 1), opacity 250ms ease";
-      subTitle.style.transform = `translate3d(${sDeltaX}px, ${sDeltaY}px, 0) scale(${sScaleX}, ${sScaleY})`;
-      subTitle.style.transformOrigin = "top left";
-    }
+    applyMorphStyles(subTitle, {
+      transition:
+        "transform 320ms cubic-bezier(0.32, 0.72, 0, 1), opacity 250ms ease",
+      transform: `translate3d(${sDeltaX}px, ${sDeltaY}px, 0) scale(${sScaleX}, ${sScaleY})`,
+      transformOrigin: "top left",
+    });
 
     setTimeout(() => {
       setViewingPropertyDetails(null);
@@ -1792,20 +1840,20 @@ export default function Home() {
     modal.style.opacity = "0";
     modal.style.transformOrigin = "top left";
 
-    if (title) {
-      title.style.transition =
-        "transform 320ms cubic-bezier(0.32, 0.72, 0, 1), color 250ms ease";
-      title.style.transform = `translate3d(${tDeltaX}px, ${tDeltaY}px, 0) scale(${tScaleX}, ${tScaleY})`;
-      title.style.transformOrigin = "top left";
-      title.style.color = "#2563eb";
-    }
+    applyMorphStyles(title, {
+      transition:
+        "transform 320ms cubic-bezier(0.32, 0.72, 0, 1), color 250ms ease",
+      transform: `translate3d(${tDeltaX}px, ${tDeltaY}px, 0) scale(${tScaleX}, ${tScaleY})`,
+      transformOrigin: "top left",
+      color: "#2563eb",
+    });
 
-    if (subTitle) {
-      subTitle.style.transition =
-        "transform 320ms cubic-bezier(0.32, 0.72, 0, 1), opacity 250ms ease";
-      subTitle.style.transform = `translate3d(${sDeltaX}px, ${sDeltaY}px, 0) scale(${sScaleX}, ${sScaleY})`;
-      subTitle.style.transformOrigin = "top left";
-    }
+    applyMorphStyles(subTitle, {
+      transition:
+        "transform 320ms cubic-bezier(0.32, 0.72, 0, 1), opacity 250ms ease",
+      transform: `translate3d(${sDeltaX}px, ${sDeltaY}px, 0) scale(${sScaleX}, ${sScaleY})`,
+      transformOrigin: "top left",
+    });
 
     setTimeout(() => {
       setViewingUnitDetails(null);
@@ -1933,20 +1981,20 @@ export default function Home() {
     modal.style.opacity = "0";
     modal.style.transformOrigin = "top left";
 
-    if (title) {
-      title.style.transition =
-        "transform 320ms cubic-bezier(0.32, 0.72, 0, 1), color 250ms ease";
-      title.style.transform = `translate3d(${tDeltaX}px, ${tDeltaY}px, 0) scale(${tScaleX}, ${tScaleY})`;
-      title.style.transformOrigin = "top left";
-      title.style.color = "#2563eb";
-    }
+    applyMorphStyles(title, {
+      transition:
+        "transform 320ms cubic-bezier(0.32, 0.72, 0, 1), color 250ms ease",
+      transform: `translate3d(${tDeltaX}px, ${tDeltaY}px, 0) scale(${tScaleX}, ${tScaleY})`,
+      transformOrigin: "top left",
+      color: "#2563eb",
+    });
 
-    if (subTitle) {
-      subTitle.style.transition =
-        "transform 320ms cubic-bezier(0.32, 0.72, 0, 1), opacity 250ms ease";
-      subTitle.style.transform = `translate3d(${sDeltaX}px, ${sDeltaY}px, 0) scale(${sScaleX}, ${sScaleY})`;
-      subTitle.style.transformOrigin = "top left";
-    }
+    applyMorphStyles(subTitle, {
+      transition:
+        "transform 320ms cubic-bezier(0.32, 0.72, 0, 1), opacity 250ms ease",
+      transform: `translate3d(${sDeltaX}px, ${sDeltaY}px, 0) scale(${sScaleX}, ${sScaleY})`,
+      transformOrigin: "top left",
+    });
 
     setTimeout(() => {
       setEditingProperty(null);
@@ -2080,20 +2128,20 @@ export default function Home() {
     modal.style.opacity = "0";
     modal.style.transformOrigin = "top left";
 
-    if (title) {
-      title.style.transition =
-        "transform 320ms cubic-bezier(0.32, 0.72, 0, 1), color 250ms ease";
-      title.style.transform = `translate3d(${tDeltaX}px, ${tDeltaY}px, 0) scale(${tScaleX}, ${tScaleY})`;
-      title.style.transformOrigin = "top left";
-      title.style.color = "#2563eb";
-    }
+    applyMorphStyles(title, {
+      transition:
+        "transform 320ms cubic-bezier(0.32, 0.72, 0, 1), color 250ms ease",
+      transform: `translate3d(${tDeltaX}px, ${tDeltaY}px, 0) scale(${tScaleX}, ${tScaleY})`,
+      transformOrigin: "top left",
+      color: "#2563eb",
+    });
 
-    if (subTitle) {
-      subTitle.style.transition =
-        "transform 320ms cubic-bezier(0.32, 0.72, 0, 1), opacity 250ms ease";
-      subTitle.style.transform = `translate3d(${sDeltaX}px, ${sDeltaY}px, 0) scale(${sScaleX}, ${sScaleY})`;
-      subTitle.style.transformOrigin = "top left";
-    }
+    applyMorphStyles(subTitle, {
+      transition:
+        "transform 320ms cubic-bezier(0.32, 0.72, 0, 1), opacity 250ms ease",
+      transform: `translate3d(${sDeltaX}px, ${sDeltaY}px, 0) scale(${sScaleX}, ${sScaleY})`,
+      transformOrigin: "top left",
+    });
 
     setTimeout(() => {
       setEditingUnit(null);
@@ -2101,6 +2149,51 @@ export default function Home() {
       setEditUnitMorphStartRect(null);
     }, 320);
   };
+
+  const handleKeyDownRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  useEffect(() => {
+    handleKeyDownRef.current = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (lightboxImage) {
+          setLightboxImage(null);
+        } else if (unitMorphPhase !== "idle" && unitMorphPhase !== "morphing-out") {
+          handleCloseUnitDetails();
+        } else if (editUnitMorphPhase !== "idle" && editUnitMorphPhase !== "morphing-out") {
+          handleCloseEditUnit();
+        } else if (showUnitLeaseModal) {
+          setShowUnitLeaseModal(false);
+          setEditingUnitLease(null);
+        } else if (editPropMorphPhase !== "idle" && editPropMorphPhase !== "morphing-out") {
+          handleCloseEditProperty();
+        } else if (showLeaseEditModal) {
+          setShowLeaseEditModal(false);
+          setEditingLeaseProp(null);
+        } else if (morphPhase !== "idle" && morphPhase !== "morphing-out") {
+          handleClosePropertyDetails();
+        } else if (showTenantDirectory) {
+          setShowTenantDirectory(false);
+        } else if (showInvitesModal) {
+          setShowInvitesModal(false);
+        } else if (loggingPaymentRent) {
+          setLoggingPaymentRent(null);
+        } else if (deletingUnit) {
+          setDeletingUnit(null);
+        } else if (deletingProperty) {
+          setDeletingProperty(null);
+        } else if (showLogoutConfirm) {
+          setShowLogoutConfirm(false);
+        } else if (showDeleteConfirm) {
+          setShowDeleteConfirm(false);
+        }
+      }
+    };
+  });
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => handleKeyDownRef.current(e);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
 
   const refreshViewingPropertyUnits = async (propertyId: string) => {
     try {
@@ -2548,157 +2641,6 @@ export default function Home() {
     }
   };
 
-  const authPanel = (
-    <div className="rounded-ru-lg border border-rucoria-text-tert bg-rucoria-bg-raised p-ru-8 shadow-ru-2 backdrop-blur-md relative z-10 font-ru-sans">
-      <div className="flex gap-ru-3 rounded-ru-md bg-rucoria-bg-base/50 p-ru-2 border border-rucoria-text-tert/30">
-        <button
-          type="button"
-          className={`flex-1 rounded-ru-sm py-ru-5 text-ru-sm font-semibold transition-all duration-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-rucoria-text-inv focus-visible:outline-offset-2 ${
-            authMode === "login"
-              ? "bg-rucoria-text-inv text-white shadow-ru-1"
-              : "text-rucoria-text-sec/60 hover:text-rucoria-text-sec hover:bg-rucoria-text-tert/10"
-          }`}
-          onClick={() => {
-            setAuthMode("login");
-            setNotice("");
-          }}
-        >
-          Login
-        </button>
-        <button
-          type="button"
-          className={`flex-1 rounded-ru-sm py-ru-5 text-ru-sm font-semibold transition-all duration-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-rucoria-text-inv focus-visible:outline-offset-2 ${
-            authMode === "register"
-              ? "bg-rucoria-text-inv text-white shadow-ru-1"
-              : "text-rucoria-text-sec/60 hover:text-rucoria-text-sec hover:bg-rucoria-text-tert/10"
-          }`}
-          onClick={() => {
-            setAuthMode("register");
-            setNotice("");
-          }}
-        >
-          Register
-        </button>
-      </div>
-
-      {notice && (
-        <div className="mt-ru-5 rounded-ru-md border border-rucoria-text-inv/30 bg-rucoria-text-inv/10 px-ru-5 py-ru-4 text-ru-sm text-rucoria-text-sec flex items-start gap-ru-3">
-          <svg
-            className="w-5 h-5 flex-shrink-0 mt-ru-1 text-rucoria-text-inv"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth="2"
-              d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
-            />
-          </svg>
-          <span className="flex-1 leading-normal">{notice}</span>
-        </div>
-      )}
-
-      {authMode === "login" ? (
-        <form onSubmit={handleLogin} className="mt-ru-6 grid gap-ru-5">
-          <label className="grid gap-ru-2 text-ru-xs font-bold uppercase tracking-wider text-rucoria-text-sec/60">
-            Email Address
-            <input
-              className="rounded-ru-sm border border-rucoria-text-tert bg-rucoria-bg-base px-ru-5 py-ru-4 text-ru-sm text-rucoria-text-sec outline-none focus:border-rucoria-text-inv focus:ring-1 focus:ring-rucoria-text-inv/20 hover:border-rucoria-text-inv/50 transition-all duration-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-rucoria-text-inv focus-visible:outline-offset-2"
-              type="email"
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-              placeholder="name@example.com"
-              required
-            />
-          </label>
-          <label className="grid gap-ru-2 text-ru-xs font-bold uppercase tracking-wider text-rucoria-text-sec/60">
-            Password
-            <input
-              className="rounded-ru-sm border border-rucoria-text-tert bg-rucoria-bg-base px-ru-5 py-ru-4 text-ru-sm text-rucoria-text-sec outline-none focus:border-rucoria-text-inv focus:ring-1 focus:ring-rucoria-text-inv/20 hover:border-rucoria-text-inv/50 transition-all duration-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-rucoria-text-inv focus-visible:outline-offset-2"
-              type="password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              placeholder="••••••••"
-              required
-            />
-          </label>
-          <button
-            className="mt-ru-3 rounded-ru-lg bg-rucoria-text-inv hover:bg-rucoria-text-inv/90 active:bg-rucoria-text-inv/80 py-ru-5 font-bold text-white shadow-ru-2 transition-all duration-300 hover:scale-[1.01] active:scale-[0.98] disabled:scale-100 disabled:opacity-50 disabled:cursor-not-allowed text-ru-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-rucoria-text-inv focus-visible:outline-offset-2"
-            type="submit"
-            disabled={loading}
-          >
-            {loading ? "Logging in..." : "Login to Account"}
-          </button>
-        </form>
-      ) : (
-        <form onSubmit={handleRegister} className="mt-ru-6 grid gap-ru-5">
-          <label className="grid gap-ru-2 text-ru-xs font-bold uppercase tracking-wider text-rucoria-text-sec/60">
-            Name
-            <input
-              className="rounded-ru-sm border border-rucoria-text-tert bg-rucoria-bg-base px-ru-5 py-ru-4 text-ru-sm text-rucoria-text-sec outline-none focus:border-rucoria-text-inv focus:ring-1 focus:ring-rucoria-text-inv/20 hover:border-rucoria-text-inv/50 transition-all duration-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-rucoria-text-inv focus-visible:outline-offset-2"
-              type="text"
-              value={regName}
-              onChange={(event) => setRegName(event.target.value)}
-              placeholder="John Doe"
-              required
-              minLength={2}
-            />
-          </label>
-          <label className="grid gap-ru-2 text-ru-xs font-bold uppercase tracking-wider text-rucoria-text-sec/60">
-            Email Address
-            <input
-              className="rounded-ru-sm border border-rucoria-text-tert bg-rucoria-bg-base px-ru-5 py-ru-4 text-ru-sm text-rucoria-text-sec outline-none focus:border-rucoria-text-inv focus:ring-1 focus:ring-rucoria-text-inv/20 hover:border-rucoria-text-inv/50 transition-all duration-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-rucoria-text-inv focus-visible:outline-offset-2"
-              type="email"
-              value={regEmail}
-              onChange={(event) => setRegEmail(event.target.value)}
-              placeholder="name@example.com"
-              required
-            />
-          </label>
-          <label className="grid gap-ru-2 text-ru-xs font-bold uppercase tracking-wider text-rucoria-text-sec/60">
-            Password
-            <input
-              className="rounded-ru-sm border border-rucoria-text-tert bg-rucoria-bg-base px-ru-5 py-ru-4 text-ru-sm text-rucoria-text-sec outline-none focus:border-rucoria-text-inv focus:ring-1 focus:ring-rucoria-text-inv/20 hover:border-rucoria-text-inv/50 transition-all duration-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-rucoria-text-inv focus-visible:outline-offset-2"
-              type="password"
-              value={regPassword}
-              onChange={(event) => setRegPassword(event.target.value)}
-              placeholder="•••••••• (min 6 chars)"
-              required
-              minLength={6}
-            />
-          </label>
-          <label className="grid gap-ru-2 text-ru-xs font-bold uppercase tracking-wider text-rucoria-text-sec/60">
-            Account Role
-            <select
-              className="rounded-ru-sm border border-rucoria-text-tert bg-rucoria-bg-base px-ru-5 py-ru-4 text-ru-sm text-rucoria-text-sec outline-none focus:border-rucoria-text-inv focus:ring-1 focus:ring-rucoria-text-inv/20 hover:border-rucoria-text-inv/50 transition-all duration-300 cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-rucoria-text-inv focus-visible:outline-offset-2"
-              value={regRole}
-              onChange={(event) => setRegRole(event.target.value as Role)}
-            >
-              <option
-                value="tenant"
-                className="bg-rucoria-bg-raised text-white"
-              >
-                Tenant
-              </option>
-              <option value="owner" className="bg-rucoria-bg-raised text-white">
-                Owner
-              </option>
-            </select>
-          </label>
-          <button
-            className="mt-ru-3 rounded-ru-lg bg-rucoria-text-inv hover:bg-rucoria-text-inv/90 active:bg-rucoria-text-inv/80 py-ru-5 font-bold text-white shadow-ru-2 transition-all duration-300 hover:scale-[1.01] active:scale-[0.98] disabled:scale-100 disabled:opacity-50 disabled:cursor-not-allowed text-ru-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-rucoria-text-inv focus-visible:outline-offset-2"
-            type="submit"
-            disabled={loading}
-          >
-            {loading ? "Registering..." : "Create Free Account"}
-          </button>
-        </form>
-      )}
-    </div>
-  );
-
   if (!user) {
     return (
       <AuthView
@@ -2816,6 +2758,7 @@ export default function Home() {
                         key={idx}
                         className="group relative w-12 h-12 rounded-md border border-[#e2e8f0] overflow-hidden"
                       >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
                           src={URL.createObjectURL(file)}
                           alt="preview"
@@ -3628,7 +3571,7 @@ export default function Home() {
                   ) : (
                     <span className="text-[#64748b] italic">
                       No lease agreement has been written for this property yet.
-                      Click "Write Lease Agreement" to set up terms and
+                      Click &quot;Write Lease Agreement&quot; to set up terms and
                       conditions.
                     </span>
                   )}
@@ -3692,11 +3635,12 @@ export default function Home() {
 
                   return (
                     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-                      {propertyImages.map((img: any) => (
+                      {propertyImages.map((img: PropertyImage) => (
                         <div
                           key={img.id}
                           className="group relative aspect-video overflow-hidden rounded-lg border border-[#e2e8f0] bg-[#f8fafc] shadow-sm hover:shadow-md transition-all duration-200"
                         >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img
                             src={`/api/proxy/properties/images/${img.image_path}`}
                             alt="Property"
@@ -3770,6 +3714,7 @@ export default function Home() {
             className="relative max-w-[90vw] max-h-[90vh]"
             onClick={(e) => e.stopPropagation()}
           >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src={lightboxImage}
               alt="Property Full Preview"

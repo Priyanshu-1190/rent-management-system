@@ -90,12 +90,17 @@ const editUnit = async (req, res, next) => {
       return res.status(400).json({ error: "Due day must be between 1 and 31" });
     }
 
-    // Check if the unit exists and get its current property_id
+    // Check if the unit exists and belongs to the authenticated owner before checking name conflicts
     const unit = await getUnitById(unitId);
     if (!unit) {
       return res.status(404).json({ error: "Unit not found" });
     }
     const propertyId = unit.property_id;
+
+    const ownerProperty = await getOwnerPropertyById(req.user.id, propertyId);
+    if (!ownerProperty) {
+      return res.status(404).json({ error: "Unit not found or unauthorized" });
+    }
 
     // Check for name conflict (if name is changed)
     const existingUnit = await getUnitByNameAndPropertyId(propertyId, String(name).trim());

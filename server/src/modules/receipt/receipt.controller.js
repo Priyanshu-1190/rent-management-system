@@ -1,7 +1,7 @@
 const { getReceiptPayment, generateReceipt } = require("./receipt.service");
 const { isValidObjectId } = require("../../utils/mongo");
 
-const downloadReceipt = async (req, res) => {
+const downloadReceipt = async (req, res, next) => {
   try {
     const paymentId = req.params.id;
 
@@ -21,7 +21,7 @@ const downloadReceipt = async (req, res) => {
 
     return generateReceipt(payment, res);
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    return next(error);
   }
 };
 

@@ -51,7 +51,7 @@ async function proxyRequest(request: NextRequest, context: RouteContext) {
     }
 
     backendUrl = resolvedUrl.toString();
-  } catch (err) {
+  } catch {
     console.warn(
       `Blocked potential SSRF attempt or invalid URL: /api/${targetPath}`,
     );
@@ -66,19 +66,20 @@ async function proxyRequest(request: NextRequest, context: RouteContext) {
   const contentType = request.headers.get("content-type");
   if (contentType) headers["Content-Type"] = contentType;
 
-  let body: any = null;
+  let body: BodyInit | null = null;
 
   if (request.method !== "GET" && request.method !== "HEAD") {
     if (contentType?.includes("application/json")) {
       try {
         body = JSON.stringify(await request.json());
-      } catch (e) {
+      } catch {
         body = null;
       }
     } else if (contentType?.includes("multipart/form-data")) {
       try {
-        body = Buffer.from(await request.arrayBuffer());
-      } catch (e) {
+        const buffer = await request.arrayBuffer();
+        body = new Blob([buffer], { type: contentType });
+      } catch {
         body = null;
       }
     }
@@ -119,18 +120,23 @@ async function proxyRequest(request: NextRequest, context: RouteContext) {
     );
 
     // Check for a connection refused error, which indicates the backend is down.
-    if (error instanceof TypeError && error.message.includes("fetch failed")) {
-      // In Node.js environments, the 'cause' property has specific error codes.
-      // @ts-ignore
-      if (error.cause?.code === "ECONNREFUSED") {
-        return NextResponse.json(
-          {
-            error: `The backend server is not running or not reachable at ${BACKEND_URL}. Please start it. The recommended way is to run 'npm run dev' from the project's root directory.`,
-          },
-          { status: 503 },
-        );
-      }
+    const cause =
+      error instanceof Error && "cause" in error
+        ? (error.cause as { code?: string } | undefined)
+        : undefined;
+    if (
+      error instanceof TypeError &&
+      error.message.includes("fetch failed") &&
+      cause?.code === "ECONNREFUSED"
+    ) {
+      return NextResponse.json(
+        {
+          error: `The backend server is not running or not reachable at ${BACKEND_URL}. Please start it. The recommended way is to run 'npm run dev' from the project's root directory.`,
+        },
+        { status: 503 },
+      );
     }
+
     return NextResponse.json(
       { error: "Proxy service unavailable" },
       { status: 503 },

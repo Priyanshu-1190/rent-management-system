@@ -56,7 +56,6 @@ const computePaymentMeta = (schedule, paid, today) => {
 };
 
 const getOwnerDashboard = async (ownerId) => {
-  await autoGenerateRentSchedules();
   const today = todayDateString();
 
   const propertyDocs = await Property.find({ owner_id: ownerId })
@@ -86,6 +85,10 @@ const getOwnerDashboard = async (ownerId) => {
     ? await Tenancy.find({ unit_id: { $in: unitIds }, is_active: true }).lean()
     : [];
   const activeTenancyIds = activeTenancies.map((t) => t._id);
+
+  if (activeTenancyIds.length > 0) {
+    await autoGenerateRentSchedules({ tenancyIds: activeTenancyIds });
+  }
 
   const tenantIds = [...new Set(activeTenancies.map((t) => String(t.tenant_id)))];
   const [tenants, schedules] = await Promise.all([
@@ -250,7 +253,6 @@ const getOwnerDashboard = async (ownerId) => {
 };
 
 const getTenantDashboard = async (tenantId) => {
-  await autoGenerateRentSchedules();
   const today = todayDateString();
 
   const tenancies = await Tenancy.find({ tenant_id: tenantId }).lean();
@@ -261,6 +263,11 @@ const getTenantDashboard = async (tenantId) => {
       active_tenancy: null,
       active_tenancies: [],
     };
+  }
+
+  const activeTenancyIds = tenancies.filter((t) => t.is_active).map((t) => t._id);
+  if (activeTenancyIds.length > 0) {
+    await autoGenerateRentSchedules({ tenancyIds: activeTenancyIds });
   }
 
   const tenancyIds = tenancies.map((t) => t._id);

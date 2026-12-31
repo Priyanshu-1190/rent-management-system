@@ -111,13 +111,22 @@ export type TenantDashboard = {
   }>;
 };
 
+export type PropertySummary = OwnerDashboard["properties"][number];
+export type RentStatusItem = OwnerDashboard["rent_status"][number];
+export type PropertyImage = { id: string; image_path: string };
+
+export type PropertyDetailsView = PropertySummary & {
+  lease_agreement: string | null;
+};
+
 export type Property = {
   id: string;
   name: string;
+  property_name?: string;
   address: string | null;
   lease_agreement?: string | null;
   created_at: string;
-  images?: Array<{ id: string; image_path: string }>;
+  images?: PropertyImage[];
 };
 
 export type Unit = {

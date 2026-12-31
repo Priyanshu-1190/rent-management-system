@@ -1,4 +1,4 @@
-const { Tenancy, Unit, RentSchedule, Payment, User } = require("../../models");
+const { Tenancy, Unit, Property, RentSchedule, Payment, User } = require("../../models");
 const { supportsTransactions, runWithOptionalTransaction } = require("../../config/db");
 const { sendLateFeeNotice } = require("../../utils/email.service");
 const { isValidObjectId, serializeDoc } = require("../../utils/mongo");
@@ -10,12 +10,50 @@ const createHttpError = (status, message) => {
   return error;
 };
 
+const assertOwnerOfTenancy = async (ownerId, tenancyId) => {
+  if (!isValidObjectId(tenancyId)) {
+    throw createHttpError(400, "Valid tenancy_id is required");
+  }
+
+  const tenancy = await Tenancy.findById(tenancyId, { _id: 1, unit_id: 1 }).lean();
+  if (!tenancy) {
+    throw createHttpError(404, "Active tenancy not found");
+  }
+
+  const unit = await Unit.findById(tenancy.unit_id, { _id: 1, property_id: 1 }).lean();
+  if (!unit) {
+    throw createHttpError(404, "Active tenancy not found");
+  }
+
+  const property = await Property.findOne(
+    { _id: unit.property_id, owner_id: ownerId },
+    { _id: 1 }
+  ).lean();
+  if (!property) {
+    throw createHttpError(403, "Access denied");
+  }
+};
+
+const assertOwnerOfRentSchedule = async (ownerId, rentScheduleId) => {
+  if (!isValidObjectId(rentScheduleId)) {
+    throw createHttpError(400, "Valid rent schedule id is required");
+  }
+
+  const schedule = await RentSchedule.findById(rentScheduleId, { _id: 1, tenancy_id: 1 }).lean();
+  if (!schedule) {
+    throw createHttpError(404, "Rent schedule not found");
+  }
+
+  await assertOwnerOfTenancy(ownerId, schedule.tenancy_id);
+};
+
 const toNumber = (value) => Number(value || 0);
 const roundMoney = (value) => Math.round(toNumber(value) * 100) / 100;
 
 const addMonths = (dateStr, months) => {
   const [year, month, day] = dateStr.split("-").map(Number);
-  const date = new Date(year, month - 1 + months, day);
+  // Anchor on day 1 so JS Date never overflows month-end dates (e.g. Jan 31 + 1m -> Feb, not Mar).
+  const date = new Date(year, month - 1 + months, 1);
   const targetYear = date.getFullYear();
   const targetMonth = date.getMonth() + 1;
   const maxDay = new Date(targetYear, targetMonth, 0).getDate();
@@ -105,11 +143,8 @@ const generateMonthlyRent = async (tenancyId, month, year) => {
       dueDate = getDueDate(year, month, tenancy.move_in_date);
     }
   } else {
-    // No existing schedules. Find first due date strictly after move-in.
-    const moveInParts = String(tenancy.move_in_date || "").split("-");
-    const moveInYear = Number(moveInParts[0]);
-    const moveInMonth = Number(moveInParts[1]);
-    dueDate = getDueDate(moveInYear, moveInMonth, tenancy.move_in_date);
+    // No existing schedules. Compute the due date for the requested period based on move-in anniversary.
+    dueDate = getDueDate(year, month, tenancy.move_in_date);
   }
 
   try {
@@ -333,16 +368,17 @@ const applyLateFees = async () => {
   return { appliedCount: appliedRows.length, notificationsSent };
 };
 
-const autoGenerateRentSchedules = async () => {
-  // Get all active tenancies
-  const activeTenancies = await Tenancy.find(
-    { is_active: true },
-    { _id: 1, move_in_date: 1 }
-  ).lean();
+const autoGenerateRentSchedules = async ({ tenancyIds } = {}) => {
+  const filter = { is_active: true };
+  if (Array.isArray(tenancyIds)) {
+    if (tenancyIds.length === 0) return;
+    filter._id = { $in: tenancyIds };
+  }
 
-  const now = new Date();
-  const targetYear = now.getFullYear();
-  const targetMonth = now.getMonth() + 1; // 1-indexed current month
+  // Get active tenancies within scope
+  const activeTenancies = await Tenancy.find(filter, { _id: 1, move_in_date: 1 }).lean();
+
+  const [targetYear, targetMonth] = todayDateString().split("-").map(Number);
 
   for (const tenancy of activeTenancies) {
     const tenancyId = String(tenancy._id);
@@ -398,4 +434,14 @@ const autoGenerateRentSchedules = async () => {
   }
 };
 
-module.exports = { generateMonthlyRent, addPayment, applyLateFees, autoGenerateRentSchedules };
+module.exports = {
+  generateMonthlyRent,
+  addPayment,
+  applyLateFees,
+  autoGenerateRentSchedules,
+  assertOwnerOfTenancy,
+  assertOwnerOfRentSchedule,
+  getPaymentStatus,
+  getDueDate,
+  addMonths,
+};

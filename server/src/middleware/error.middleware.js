@@ -1,4 +1,5 @@
 const { ZodError } = require("zod");
+const multer = require("multer");
 
 /**
  * Centralized error handling middleware.
@@ -8,6 +9,25 @@ const { ZodError } = require("zod");
 const errorHandler = (err, req, res, next) => {
   // Log error for debugging
   console.error(`[ERROR] ${req.method} ${req.originalUrl}:`, err.message);
+
+  // Malformed JSON request body
+  if (err.type === "entity.parse.failed") {
+    return res.status(400).json({
+      error: "Invalid JSON payload",
+    });
+  }
+
+  // Multer file upload errors
+  if (err instanceof multer.MulterError) {
+    if (err.code === "LIMIT_FILE_SIZE") {
+      return res.status(400).json({
+        error: "File size exceeds the 10MB limit.",
+      });
+    }
+    return res.status(400).json({
+      error: err.message || "File upload error.",
+    });
+  }
 
   // Zod validation errors
   if (err instanceof ZodError) {
@@ -59,8 +79,13 @@ const errorHandler = (err, req, res, next) => {
 
   // Default to 500
   const statusCode = err.status || err.statusCode || 500;
+  const safeMessage =
+    statusCode === 500 && process.env.NODE_ENV === "production"
+      ? "Internal Server Error"
+      : err.message || "Internal Server Error";
+
   return res.status(statusCode).json({
-    error: err.message || "Internal Server Error",
+    error: safeMessage,
   });
 };
 

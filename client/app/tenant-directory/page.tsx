@@ -97,7 +97,10 @@ export default function TenantDirectory() {
     isLoading,
   } = useSWR("/api/proxy/tenancies", fetcher);
 
-  const tenants: Tenant[] = Array.isArray(data) ? data : [];
+  const tenants: Tenant[] = useMemo(
+    () => (Array.isArray(data) ? data : []),
+    [data],
+  );
 
   const filteredTenants = useMemo(() => {
     switch (activeTab) {

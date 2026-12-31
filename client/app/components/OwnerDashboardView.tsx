@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from "react";
-import { OwnerDashboard, Property, Unit } from "../types";
-import { formatMoney, formatPeriod, formatDate } from "../lib/formatters";
+import { OwnerDashboard, PropertySummary, RentStatusItem } from "../types";
+import { formatMoney, formatPeriod } from "../lib/formatters";
 import { Metric, DataTable, Th, Td, StatusLabel } from "./ui/Primitives";
 
 function groupRentsByTenant(rentStatus: OwnerDashboard["rent_status"]) {
@@ -72,8 +72,8 @@ export function OwnerDashboardView({
   downloadReceipt,
 }: {
   dashboard: OwnerDashboard;
-  onViewProperty: (property: any, e: React.MouseEvent) => void;
-  onLogPayment: (rent: any) => void;
+  onViewProperty: (property: PropertySummary, e: React.MouseEvent) => void;
+  onLogPayment: (rent: RentStatusItem) => void;
   downloadReceipt: (id: string) => void;
 }) {
   // Local states for filtering, search, sorting and accordion states

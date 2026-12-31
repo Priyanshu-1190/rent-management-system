@@ -211,7 +211,8 @@ const removePropertyImage = async (req, res, next) => {
       return res.status(404).json({ error: "Image not found or not owned by you" });
     }
 
-    const filePath = path.join(uploadDir, deletedImage.image_path);
+    const safeImagePath = path.basename(deletedImage.image_path);
+    const filePath = path.join(uploadDir, safeImagePath);
     if (fs.existsSync(filePath)) {
       fs.unlinkSync(filePath);
     }

@@ -57,35 +57,46 @@ app.get("/protected", protect, (req, res) => {
   res.json({ message: "Protected route", user: req.user });
 });
 
+// JSON 404 handler for unmatched routes
+app.use((req, res) => {
+  return res.status(404).json({ error: "Route not found" });
+});
+
 // Centralized error handler (must be after all routes)
 const { errorHandler } = require("./middleware/error.middleware");
 app.use(errorHandler);
 
 const { initScheduler } = require("./scheduler");
 
-// Graceful error handling
-process.on("unhandledRejection", (reason) => {
-  console.error("[UNHANDLED REJECTION]", reason);
-});
-
-process.on("uncaughtException", (error) => {
-  console.error("[UNCAUGHT EXCEPTION]", error.message);
-});
-
 const PORT = process.env.PORT || 5000;
 
-const http = require("http");
-const server = http.createServer(app);
-
-server.on("error", (error) => {
-  if (error.code === "EADDRINUSE") {
-    console.error(`[ERROR] Port ${PORT} is already in use. Kill the other process or use a different port.`);
-  } else {
-    console.error("[SERVER ERROR]", error.message);
-  }
-});
-
 const startServer = async () => {
+  // Fail fast if critical secrets are missing
+  if (!process.env.JWT_SECRET) {
+    console.error("[STARTUP ERROR] Missing required environment variable: JWT_SECRET");
+    process.exit(1);
+  }
+
+  const http = require("http");
+  const server = http.createServer(app);
+
+  server.on("error", (error) => {
+    if (error.code === "EADDRINUSE") {
+      console.error(`[ERROR] Port ${PORT} is already in use. Kill the other process or use a different port.`);
+    } else {
+      console.error("[SERVER ERROR]", error.message);
+    }
+  });
+
+  // Graceful error handling
+  process.on("unhandledRejection", (reason) => {
+    console.error("[UNHANDLED REJECTION]", reason);
+  });
+
+  process.on("uncaughtException", (error) => {
+    console.error("[UNCAUGHT EXCEPTION]", error.message);
+  });
+
   try {
     await connectDB();
     // Initialize scheduled jobs (late fees + reminders) after DB is ready
@@ -99,4 +110,8 @@ const startServer = async () => {
   }
 };
 
-startServer();
+if (require.main === module) {
+  startServer();
+}
+
+module.exports = { app, startServer };
